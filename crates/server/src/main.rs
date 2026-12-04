@@ -1,6 +1,6 @@
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -93,8 +93,10 @@ async fn get_approval(
 async fn decide(
     State(db): State<SqlitePool>,
     Path(id): Path<i64>,
-    Json(decision): Json<Decision>,
+    body: Result<Json<Decision>, JsonRejection>,
 ) -> Result<Json<Approval>, ApiError> {
+    // Bad body gets the same JSON error shape as every other failure.
+    let Json(decision) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
     Ok(Json(approval::decide(&db, id, decision).await?))
 }
 
@@ -162,8 +164,9 @@ mod tests {
         assert_eq!(s, StatusCode::NOT_FOUND);
         let (s, _) = call(&app, "POST", "/api/approvals/999/decision", Some(json!({"decision": "approve"}))).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
-        // Unknown decision kind is rejected by the JSON extractor.
-        let (s, _) = call(&app, "POST", &uri, Some(json!({"decision": "maybe"}))).await;
-        assert!(s.is_client_error());
+        // Unknown decision kind: 400 with the usual JSON error body.
+        let (s, body) = call(&app, "POST", &uri, Some(json!({"decision": "maybe"}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(body["error"].is_string());
     }
 }
