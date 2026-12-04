@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod channel;
 pub mod client;
+pub mod config;
 pub mod flow;
 pub mod parse;
 #[cfg(test)]
@@ -12,6 +13,7 @@ pub mod tools;
 pub use agent::{Agent, AgentError, Run, Tool};
 pub use channel::{ChannelError, ChatReply, ChatState, deliver_quote, handle_message, on_decision};
 pub use client::{Client, Error};
+pub use config::llm_client;
 pub use flow::{FlowError, Outcome, Resumed, draft_quote, resume};
 pub use parse::{ParseError, ParsedEnquiry, RequestedItem, parse_enquiry};
 pub use tools::shop_tools;
