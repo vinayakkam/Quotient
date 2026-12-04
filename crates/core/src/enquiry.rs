@@ -106,6 +106,22 @@ pub async fn find_open_duplicate(
     Ok(open.into_iter().find(|e| normalize(&e.raw_text) == wanted))
 }
 
+/// Newest first, optionally only one status (e.g. `failed` for the owner's follow-up list).
+pub async fn list_enquiries(
+    pool: &SqlitePool,
+    status: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Enquiry>, DbError> {
+    sqlx::query_as(
+        "SELECT id, customer_id, raw_text, parsed_json, status FROM enquiries
+         WHERE (?1 IS NULL OR status = ?1) ORDER BY id DESC LIMIT ?2",
+    )
+    .bind(status)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,5 +243,28 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn list_by_status_newest_first() {
+        let path =
+            std::env::temp_dir().join(format!("quotient-enquiry-list-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let pool = connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
+        seed(&pool).await.unwrap();
+        let a = create_enquiry(&pool, 1, "a").await.unwrap();
+        let b = create_enquiry(&pool, 1, "b").await.unwrap();
+        update_enquiry(&pool, a, "failed", None).await.unwrap();
+        update_enquiry(&pool, b, "failed", None).await.unwrap();
+        let failed: Vec<_> = list_enquiries(&pool, Some("failed"), 10)
+            .await
+            .unwrap()
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(failed, [b, a]);
+        assert_eq!(list_enquiries(&pool, None, 3).await.unwrap().len(), 3);
     }
 }
