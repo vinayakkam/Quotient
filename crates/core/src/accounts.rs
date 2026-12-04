@@ -217,6 +217,33 @@ pub async fn end_session(pool: &SqlitePool, token: &str) -> Result<(), DbError> 
     Ok(())
 }
 
+/// Everything `add_owner` would refuse, checked before a sign-up creates its shop, so a
+/// refused sign-up leaves nothing behind.
+pub async fn check_new_owner(pool: &SqlitePool, email: &str, password: &str) -> Result<(), AccountError> {
+    let email = normalize_email(email)?;
+    if password.chars().count() < MIN_PASSWORD {
+        return Err(AccountError::WeakPassword);
+    }
+    let taken: Option<(i64,)> = crate::db::query_as("SELECT id FROM users WHERE email = ?")
+        .bind(&email)
+        .fetch_optional(pool)
+        .await?;
+    if taken.is_some() {
+        return Err(AccountError::EmailTaken);
+    }
+    Ok(())
+}
+
+/// Undo `add_shop` for a sign-up that failed before its owner was added.
+pub async fn remove_shop(pool: &SqlitePool, id: i64) -> Result<(), DbError> {
+    crate::db::query("DELETE FROM shops WHERE id = ? AND NOT EXISTS (SELECT 1 FROM users WHERE shop_id = ?)")
+        .bind(id)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn rename_shop(pool: &SqlitePool, id: i64, name: &str) -> Result<(), DbError> {
     crate::db::query("UPDATE shops SET name = ? WHERE id = ?").bind(name.trim()).bind(id).execute(pool).await?;
     Ok(())
