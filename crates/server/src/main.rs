@@ -21,6 +21,7 @@ mod chat;
 #[cfg(test)]
 mod e2e;
 mod enquiries;
+mod inventory_api;
 mod limit;
 mod settings_api;
 mod whatsapp;
@@ -75,6 +76,7 @@ fn router(db: SqlitePool, llm: Option<quotient_agent::Client>, guard: access::Gu
     app(db.clone())
         .merge(payment_router(db.clone(), None))
         .merge(settings_api::router(db.clone()))
+        .merge(inventory_api::router(db.clone()))
         .merge(enquiries::router(db.clone(), llm.clone()))
         .merge(whatsapp::router(db.clone(), llm.clone()))
         .merge(chat::router(db.clone(), llm))
