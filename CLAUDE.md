@@ -7,7 +7,10 @@ AI operations copilot for Indian micro and small businesses (TechSiege 2026). Pl
 - Never add `Co-Authored-By: Claude ...`, `Generated with Claude Code`, `claude.ai/code` session links, or any other AI attribution to commits, PR titles, PR descriptions, review comments, issues, code comments or docs.
 - Commit author is always the human running the session. Claude must never appear in the GitHub contributors list.
 - `.claude/settings.json` turns off Claude Code's built-in attribution for everyone. Do not remove it.
-- Before pushing, check: `git log origin/main..HEAD --format=%B | grep -i 'co-authored-by: claude'` must print nothing.
+- Run once per clone: `git config core.hooksPath .githooks`. The `commit-msg` hook then rejects any commit message with AI attribution.
+- CI (`.github/workflows/no-ai-attribution.yml`) fails a pull request if its title, description or any of its commits contain AI attribution. Fix the commits (`git commit --amend` or `git rebase -i`) and the PR text before merging.
+- GitHub squash merges copy every commit's trailers into the merge commit, so clean commits matter even when squashing.
+- Manual check before pushing: `git log origin/main..HEAD --format=%B | sh scripts/check-attribution.sh`.
 
 ## Git workflow
 
