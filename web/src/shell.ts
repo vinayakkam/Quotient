@@ -35,6 +35,7 @@ const ICONS = {
   send: "M22 2L11 13M22 2l-7 20-4-9-9-4z",
   mic: "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8",
   stop: "M6 6h12v12H6z",
+  upload: "M12 16V4M7 9l5-5 5 5M4 16v4h16v-4",
   store: "M3 9l1.5-5h15L21 9M3 9h18v11H3zM3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M9 20v-6h6v6",
   sparkle: "M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2zM19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z",
   rupee: "M6 4h12M6 8h12M6 4h4a4 4 0 0 1 0 8H6l8 8",
@@ -66,6 +67,7 @@ const GROUPS: { title: string; links: Link[] }[] = [
     title: "System",
     links: [
       { label: "Database", href: "/database.html", icon: "database" },
+      { label: "Import data", href: "/data.html", icon: "upload" },
       { label: "Settings", href: "/", icon: "settings" },
     ],
   },

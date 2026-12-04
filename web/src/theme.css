@@ -141,6 +141,9 @@ button.primary, a.button.primary { color: var(--on-strong); background: var(--st
 button.primary:hover, a.button.primary:hover { background: var(--strong); opacity: 0.9; }
 /* Links that act as buttons. */
 a.button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 14px; border-radius: var(--radius); text-decoration: none; }
+/* A span that looks like a button (wrapping a hidden file input). */
+.as-button { display: inline-flex; align-items: center; min-height: 40px; padding: 8px 14px; border-radius: var(--radius); border: var(--edge) solid var(--text); background: var(--bg); box-shadow: 3px 3px 0 var(--shadow); font-weight: 700; cursor: pointer; }
+.as-button:hover { background: var(--surface); }
 button.ghost { border-color: transparent; background: transparent; box-shadow: none; }
 button.ghost:hover { background: var(--surface); }
 

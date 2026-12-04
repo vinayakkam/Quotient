@@ -5,6 +5,7 @@ pub mod channel;
 pub mod client;
 pub mod config;
 pub mod flow;
+pub mod import_ai;
 pub mod parse;
 #[cfg(test)]
 mod test_util;
@@ -18,5 +19,6 @@ pub use channel::{
 pub use client::{Client, Error};
 pub use config::llm_client;
 pub use flow::{FlowError, Outcome, Resumed, draft_quote, resume};
+pub use import_ai::make_import_json;
 pub use parse::{ParseError, ParsedEnquiry, RequestedItem, parse_enquiry};
 pub use tools::shop_tools;

@@ -29,6 +29,7 @@ pub mod product_image;
 pub mod quote;
 pub mod search;
 pub mod settings;
+pub mod transfer;
 
 pub use sqlx::Error as DbError;
 pub use sqlx::sqlite::SqlitePool;

@@ -22,6 +22,7 @@ use serde_json::json;
 mod access;
 mod chat;
 mod customer_link;
+mod data_api;
 #[cfg(test)]
 mod e2e;
 mod enquiries;
@@ -85,6 +86,7 @@ pub(crate) fn shop_router(db: SqlitePool, llm: Option<quotient_agent::Client>) -
         .merge(meta_whatsapp::router(db.clone(), llm.clone()))
         .merge(product_images::router(db.clone()))
         .merge(shop_logo::router(db.clone()))
+        .merge(data_api::router(db.clone(), llm.clone()))
         .merge(customer_link::router(db.clone(), llm.clone()))
         .merge(chat::router(db, llm))
 }

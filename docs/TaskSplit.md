@@ -53,6 +53,7 @@ Rules:
 | P1/T38 | Many shops: sign-up and login (email, password), one database per shop, sessions, per-shop links and webhooks, logo at sign-up | `p1/t38-multi-shop` | P1/T37 |
 | P1/T39 | Hosted database: move shop and accounts databases to Turso (libSQL) so the server needs no local disk | `p1/t39-turso` | P1/T38 |
 | P1/T40 | Backend on Vercel: Rust API as a Vercel Function, follow-ups by Vercel Cron, one deploy for web and API | `p1/t40-vercel-backend` | P1/T39 |
+| P1/T41 | Quick JSON import and export of products and customers, and Make JSON with AI from any pasted price list or notes | `p1/t41-json-import` | P1/T38 |
 
 ## P2 — Kashish R Shetty
 
