@@ -12,6 +12,7 @@ pub mod customer;
 pub mod enquiry;
 pub mod followup;
 pub mod gstin;
+pub mod inventory;
 pub mod metrics;
 pub mod order;
 pub mod payment;
