@@ -57,7 +57,7 @@ cargo run -p quotient-agent --bin quotient-cli -- --customer 1 "Need 20 PVC pipe
 
 ## Deploy
 
-Web app on Vercel, API through a tunnel to the laptop: [docs/deploy.md](docs/deploy.md). Installs as an app on phones.
+Everything on Vercel with Turso: [docs/vercel.md](docs/vercel.md). Or the web app on Vercel with the API on the laptop through a tunnel: [docs/deploy.md](docs/deploy.md). Installs as an app on phones.
 
 ## Many shops
 
@@ -74,15 +74,15 @@ Two ways: [Meta Cloud API](docs/whatsapp-meta.md) (recommended, free two-way tes
 
 1. Expose the server with a tunnel, e.g. `ngrok http 3000`.
 2. In the settings panel (`http://localhost:5173/`) fill in the Twilio account SID, auth token, WhatsApp sender (`whatsapp:+14155238886` for the sandbox) and the tunnel's https URL.
-3. In the Twilio console set the sandbox "When a message comes in" webhook to `<tunnel URL>/api/whatsapp/webhook` (HTTP POST).
+3. In the Twilio console set the sandbox "When a message comes in" webhook to the URL shown in the shop's WhatsApp settings card (`<public URL>/api/s/<shop id>/whatsapp/webhook`, HTTP POST).
 4. Join the sandbox from your phone and send an order. Replies come back on WhatsApp; approved quotes are pushed there with the UPI link.
 
-Requests without a valid Twilio signature are refused. The tunnel reaches every route, but everything except `/api/health` and the webhook refuses tunnelled requests (they carry `X-Forwarded-For`) unless they send the owner token, and settings can only be changed on this machine. The quote PDF is not attached on WhatsApp (Twilio would need a public URL for it); it stays in the web chat.
+Requests without a valid Twilio signature are refused. Every other owner route needs the owner to be signed in. The quote PDF is not attached on WhatsApp (Twilio would need a public URL for it); it stays in the web chat.
 
 ## Security
 
-- The server listens on `127.0.0.1` and answers only requests made on this machine. Requests relayed by a proxy or tunnel (`Forwarded`, `X-Forwarded-For` and similar headers) do not count as local.
-- To use the owner or chat pages from another device, set `HOST=0.0.0.0`, `OWNER_TOKEN` (at least 16 random characters) and `ALLOWED_HOSTS` (this machine's LAN address); the page asks for the token once. Settings still change only on this machine.
-- Only `Host` values for this machine, the configured public URL and `ALLOWED_HOSTS` are served, which blocks DNS-rebinding attacks from web pages.
-- `/api/health` and the Twilio webhook (checked by Twilio's signature) are the only routes open to everyone.
-- Each customer (`/api/chat`) and each WhatsApp number may send `CHAT_MESSAGES_PER_MINUTE` messages a minute (default 10), since every message costs a Groq call. Keep the owner token private all the same.
+- Owners sign in with email and password (Argon2id hashes, session in an HttpOnly, SameSite=Lax cookie); customers of the portal have their own login and cookie, and neither works as the other (`docs/multi-shop.md`). `OWNER_TOKEN` and `ALLOWED_HOSTS` are no longer used.
+- The server listens on `127.0.0.1` by default; `HOST=0.0.0.0` opens it to the network.
+- Each shop has its own database, so no request can reach another shop's data.
+- Open to everyone: `/api/health`, sign-up and login, customer chat links (checked by their token), the WhatsApp webhooks (checked by Meta's or Twilio's signature), and the follow-up cron (checked by `CRON_SECRET`).
+- Each customer (`/api/chat`) and each WhatsApp number may send `CHAT_MESSAGES_PER_MINUTE` messages a minute (default 10), since every message costs a Groq call.

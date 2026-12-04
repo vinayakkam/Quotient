@@ -6,17 +6,27 @@ devices for scenarios 4 and 5. Note every problem in the fix list at the end.
 
 ## Before you start
 
-1. Follow `docs/deploy.md`: server with `OWNER_TOKEN`, tunnel, Vercel project, and
-   **Public web app URL** set to the Vercel address.
-2. Settings on the laptop (`http://localhost:5173/`): Groq API key, `SHOP_UPI_ID`,
-   shop name, **shop GSTIN and address** (the tax invoice in scenario 4 prints them).
-3. Start from a fresh database (`rm quotient.db`, restart the server) so the demo data
-   and metrics are clean. The follow-up delay is in minutes for the demo
-   (`FOLLOWUP_DELAY_MINUTES`, see the README).
-4. Laptop: open `https://<project>.vercel.app/dashboard.html`, sign in with the owner
-   token. Phone: on the laptop open **Customers → Ramesh Patil → Create link**, send the
-   link to the phone, open it, and add it to the home screen.
-5. Check both themes once: the moon/sun button in the top bar on the laptop, and the
+1. Deploy: everything on Vercel with Turso (`docs/vercel.md`), or the laptop server
+   behind Vercel (`docs/deploy.md`).
+2. Laptop: open `https://<project>.vercel.app/login.html` and **Create a shop** for the
+   demo: type **Hardware and building materials** (the scenarios use its catalogue and
+   customers), address, a GSTIN (the tax invoice in scenario 4 prints it), a logo, and
+   **Start with a demo catalogue**. You land on the dashboard. A new shop per run keeps
+   the metrics clean; there is nothing to delete.
+3. **Settings** (signed in, any device): Groq API key and UPI ID. On the laptop setup
+   also the **Public web app URL**.
+4. Phone, as the customer, either way:
+   - **Shop's link:** on the laptop open **Customers, Ramesh Patil, Create link**, send
+     the link to the phone, open it, and add it to the home screen.
+   - **Customer portal:** open `https://<project>.vercel.app/login.html#customer`,
+     create an account (name, phone, password), pick the demo shop, **Chat and order**.
+     This customer is a new one at the shop, not Ramesh: portal sign-ups are never
+     matched to an existing customer by phone.
+5. Reminders (scenario 4): on the laptop setup they are drafted
+   `FOLLOWUP_DELAY_MINUTES` after an order (see the README). On Vercel the cron runs
+   once a day, so trigger it by hand:
+   `curl -H "Authorization: Bearer $CRON_SECRET" https://<project>.vercel.app/api/cron/followups`.
+6. Check both themes once: the moon/sun button in the top bar on the laptop, and the
    phone's own dark mode for the chat.
 
 ## Scenarios
@@ -59,7 +69,7 @@ half inch". Expect "Quote drafted" with a link to review it, and nothing in any 
 
 | Step | Device | Do | Expect |
 |---|---|---|---|
-| 4.1 | Laptop | Wait the follow-up delay after scenario 1 | A reminder approval appears |
+| 4.1 | Laptop | Wait the follow-up delay after scenario 1 (on Vercel, run the cron by hand, step 5 above) | A reminder approval appears |
 | 4.2 | Laptop | Approve the reminder (or **Send reminder** on Orders) | Phone gets the reminder with the UPI link |
 | 4.3 | Phone | Tap **Pay now** | The UPI app opens with the shop, amount and note filled in. Do not pay |
 | 4.4 | Laptop | Orders → **Mark paid** with a UPI reference | Order paid; reminders stop |
