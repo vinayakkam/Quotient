@@ -3,75 +3,51 @@
 - **P1:** Vinayak Kamath. Agent, LLM, tools, error recovery.
 - **P2:** Kashish R Shetty. Data, API, documents, payments, scheduler, metrics.
 
-Rule: functionality first. UI work starts only after the enquiry-to-payment loop works through the API.
+Rules:
+- Every task has its own branch, created from `main`. Work on that branch and merge into `main` when the task is done.
+- Do tasks in ID order. Functionality first; UI tasks come last.
+- Tasks marked *stretch* are done only if time remains.
 
-## Phase 1 — Setup (0–2 h)
+## P1 — Vinayak Kamath
 
-| Owner | Task |
-|---|---|
-| P1 | Project skeleton (FastAPI app, config, `.env.example` for API key) |
-| P1 | Claude API client wrapper with retry and timeout |
-| P2 | SQLite schema for all tables in `plan.md` §6 |
-| P2 | Seed script: ~30 products, 10 customers, sample enquiries |
+| ID | Task | Branch | Depends on |
+|---|---|---|---|
+| P1/T1 | Project skeleton: FastAPI app, config, `.env.example` for API key | `p1/t1-project-skeleton` | — |
+| P1/T2 | Claude API client wrapper with retry and timeout | `p1/t2-llm-client` | P1/T1 |
+| P1/T3 | Tool-use agent loop: call model, run tool, return result, repeat | `p1/t3-agent-loop` | P1/T2 |
+| P1/T4 | `parse_enquiry` with structured output and schema validation | `p1/t4-parse-enquiry` | P1/T3 |
+| P1/T5 | Wire tool definitions to P2's DB functions | `p1/t5-tool-wiring` | P1/T3, P2/T3, P2/T4 |
+| P1/T6 | CLI test script: raw enquiry in, draft quote out | `p1/t6-cli-test` | P1/T4, P1/T5 |
+| P1/T7 | `request_approval` pause/resume: agent waits for owner decision | `p1/t7-approval-flow` | P1/T5, P2/T5 |
+| P1/T8 | Re-plan on owner edit: recompute quote, re-draft message | `p1/t8-replan-on-edit` | P1/T7 |
+| P1/T9 | Simulated chat channel: customer message in, agent reply out | `p1/t9-chat-channel` | P1/T3 |
+| P1/T10 | `send_message` for text and PDF to the chat channel | `p1/t10-send-message` | P1/T9, P2/T8 |
+| P1/T11 | Error recovery: out-of-stock, ambiguous item, unknown customer, duplicate enquiry | `p1/t11-error-recovery` | P1/T5 |
+| P1/T12 | LLM failure handling: retry, re-prompt on invalid output, escalate to owner | `p1/t12-llm-failure-handling` | P1/T3 |
+| P1/T13 | Timestamps on agent steps for time-saved metric | `p1/t13-step-timestamps` | P1/T3 |
+| P1/T14 | Minimal chat simulator page (customer side) | `p1/t14-chat-ui` | P1/T9 |
+| P1/T15 | *Stretch:* WhatsApp sandbox and voice input | `p1/t15-whatsapp-voice` | P1/T10 |
 
-## Phase 2 — Agent core (2–7 h)
+## P2 — Kashish R Shetty
 
-| Owner | Task |
-|---|---|
-| P1 | Tool-use agent loop (call model, run tool, return result, repeat) |
-| P1 | `parse_enquiry` with structured output and schema validation |
-| P1 | Tool definitions wired to DB functions |
-| P2 | DB functions: `check_stock`, `get_price`, `find_substitute` |
-| P2 | `create_quote` with line items, GST and totals |
-| Both | CLI test script: raw enquiry in, draft quote out |
+| ID | Task | Branch | Depends on |
+|---|---|---|---|
+| P2/T1 | SQLite schema for all tables in `plan.md` §6 | `p2/t1-db-schema` | P1/T1 |
+| P2/T2 | Seed script: ~30 products, 10 customers, sample enquiries | `p2/t2-seed-data` | P2/T1 |
+| P2/T3 | Catalog functions: `check_stock`, `get_price`, `find_substitute` | `p2/t3-catalog-functions` | P2/T1 |
+| P2/T4 | `create_quote` with line items, GST and totals | `p2/t4-create-quote` | P2/T3 |
+| P2/T5 | Approvals API: list pending, approve, edit, reject | `p2/t5-approvals-api` | P2/T1 |
+| P2/T6 | `reserve_stock` and order creation on approval | `p2/t6-orders-stock` | P2/T4, P2/T5 |
+| P2/T7 | Audit log writes for every agent action and owner decision | `p2/t7-audit-log` | P2/T1 |
+| P2/T8 | Quote PDF generation | `p2/t8-quote-pdf` | P2/T4 |
+| P2/T9 | `create_payment_link`: UPI deep link and QR image | `p2/t9-upi-payment-link` | P2/T6 |
+| P2/T10 | Follow-up scheduler: background loop, demo delay in minutes | `p2/t10-followup-scheduler` | P2/T6 |
+| P2/T11 | Mark payment received; confirm order | `p2/t11-payment-confirmation` | P2/T9 |
+| P2/T12 | Metrics endpoint: time per enquiry, auto vs approved actions, errors recovered | `p2/t12-metrics-api` | P2/T7, P1/T13 |
+| P2/T13 | End-to-end run of all 5 demo scenarios through the API | `p2/t13-e2e-scenarios` | all tasks above except UI |
+| P2/T14 | Minimal owner pages: approval queue, orders, audit log, metrics | `p2/t14-owner-ui` | P2/T5, P2/T12 |
+| P2/T15 | *Stretch:* UI polish | `p2/t15-ui-polish` | P1/T14, P2/T14 |
 
-## Phase 3 — Owner control (7–11 h)
+## Both — no branch
 
-| Owner | Task |
-|---|---|
-| P1 | `request_approval` pause/resume: agent waits, then continues on decision |
-| P1 | Re-plan on owner edit (recompute quote, re-draft message) |
-| P2 | Approvals API: list pending, approve, edit, reject |
-| P2 | `reserve_stock` and order creation on approval |
-| P2 | Audit log writes for every agent action and owner decision |
-
-## Phase 4 — Delivery and payment (11–14 h)
-
-| Owner | Task |
-|---|---|
-| P2 | Quote PDF generation |
-| P2 | `create_payment_link`: UPI deep link + QR image |
-| P1 | Simulated chat channel: customer message in, agent replies out |
-| P1 | `send_message` for text and PDF to the chat channel |
-
-## Phase 5 — Follow-up and recovery (14–17 h)
-
-| Owner | Task |
-|---|---|
-| P2 | Follow-up scheduler (background loop, demo delay in minutes) |
-| P2 | Mark payment received; confirm order |
-| P1 | Error recovery: out-of-stock, ambiguous item, unknown customer, duplicate enquiry |
-| P1 | LLM failure handling: retry, invalid output re-prompt, escalate to owner |
-
-## Phase 6 — Metrics (17–19 h)
-
-| Owner | Task |
-|---|---|
-| P2 | Metrics endpoint: time per enquiry, auto vs approved actions, errors recovered |
-| P1 | Timestamps on agent steps for time-saved calculation |
-| Both | End-to-end run of all 5 demo scenarios through the API |
-
-## Phase 7 — Minimal UI (19–21 h)
-
-| Owner | Task |
-|---|---|
-| P1 | Chat simulator page (customer side) |
-| P2 | Owner pages: approval queue, orders, audit log, metrics |
-
-## Phase 8 — Stretch and demo (21–24 h)
-
-| Owner | Task |
-|---|---|
-| P1 | Stretch: WhatsApp sandbox, voice input |
-| P2 | Stretch: UI polish |
-| Both | Demo rehearsal, slides, backup demo video |
+- Demo rehearsal, slides, backup demo video (last 2 hours).
