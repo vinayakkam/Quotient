@@ -3,7 +3,7 @@
 // - hashed build assets and icons: cache first (their names change with their content);
 // - /api: never cached, so prices, stock and approvals are always live.
 
-const CACHE = "quotient-shell-v11";
+const CACHE = "quotient-shell-v12";
 const PAGES = ["/dashboard.html", "/approvals.html", "/enquiries.html", "/orders.html", "/customers.html", "/owner.html", "/approval.html", "/edit-quote.html", "/chat.html", "/catalog.html", "/database.html", "/metrics.html", "/audit.html", "/"];
 
 self.addEventListener("install", (event) => {

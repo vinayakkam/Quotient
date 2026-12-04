@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/theme.css" />
+    <link rel="stylesheet" href="/src/shell.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <title>Import data · Quotient</title>
+    <style>
+      .data { max-width: 980px; }
+      textarea { width: 100%; min-height: 180px; font-family: var(--mono); font-size: 13px; }
+      .row { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; margin-top: var(--space-3); }
+      .steps { counter-reset: step; }
+      .step-title { display: flex; align-items: center; gap: var(--space-3); }
+      .step-title::before { counter-increment: step; content: counter(step); display: grid; place-items: center; width: 30px; height: 30px; border-radius: 999px; background: var(--strong); color: var(--on-strong); font-weight: 800; flex: none; }
+      .step-title h2 { margin: 0; }
+      #preview h3 { margin: var(--space-4) 0 var(--space-2); }
+      td.failed { font-weight: 700; }
+      tr.failed td { background: var(--surface); }
+      .summary { display: flex; gap: var(--space-2); flex-wrap: wrap; margin: var(--space-3) 0; }
+      pre.example { background: var(--surface); padding: var(--space-3); border-radius: var(--radius); overflow-x: auto; font-size: 12px; }
+      #flash:empty { display: none; }
+    </style>
+  </head>
+  <body>
+    <div class="data">
+      <h1>Import data</h1>
+      <p class="meta">Load your catalogue and customers from a JSON file, or paste any price list and let the assistant make the file. Products with a known SKU are updated; new ones are added. Nothing is deleted.</p>
+      <p id="flash" role="status"></p>
+
+      <div class="steps">
+        <section class="card" aria-labelledby="h-make">
+          <div class="step-title"><h2 id="h-make">Make the JSON file</h2></div>
+          <p class="meta">Paste a supplier price list, rows copied from Excel or Google Sheets, CSV, or a WhatsApp message. Or open a .txt or .csv file.</p>
+          <label for="source" class="sr-only">Data to convert</label>
+          <textarea id="source" placeholder="PVC pipe 1/2 inch 3m - Rs 180 + GST 18%, stock 120&#10;Ball valve 1 inch - 245.50&#10;Customer: Ravi Constructions, +91 98200 11009, GSTIN 27ABCDE1234F1Z0"></textarea>
+          <div class="row">
+            <button type="button" class="primary" id="convert">Make JSON with AI</button>
+            <label class="button-like"><input type="file" id="source-file" accept=".txt,.csv,.tsv,text/plain,text/csv" hidden /><span class="as-button" role="button" tabindex="0" id="source-pick">Open .txt or .csv</span></label>
+            <span class="meta">Or open a JSON file you already have:</span>
+            <input type="file" id="json-file" accept=".json,application/json" />
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="h-check" id="check" hidden>
+          <div class="step-title"><h2 id="h-check">Check it</h2></div>
+          <p class="meta">Review the rows. To change something, download the file, edit it, and open it again above.</p>
+          <div id="preview"></div>
+          <div class="row">
+            <button type="button" id="download">Download JSON</button>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="h-import" id="import-step" hidden>
+          <div class="step-title"><h2 id="h-import">Import</h2></div>
+          <div class="row">
+            <button type="button" class="primary" id="import">Import into my shop</button>
+          </div>
+          <div id="report"></div>
+        </section>
+      </div>
+
+      <section class="card" aria-labelledby="h-export">
+        <h2 id="h-export">Export</h2>
+        <p class="meta">Download your whole catalogue and customer list in the same format: a backup, or a starting file to edit.</p>
+        <div class="row"><button type="button" id="export">Download my data</button></div>
+        <details>
+          <summary>File format</summary>
+          <pre class="example">{
+  "products": [
+    { "name": "PVC Pipe 1/2 inch, 3 m", "sku": "PIP-PVC-050", "unit": "pcs",
+      "price": 180, "gst": 18, "stock": 120, "category": "pipes", "hsn": "3917" }
+  ],
+  "customers": [
+    { "name": "Ramesh Patil", "phone": "+919820011001", "gstin": "27ABCDE1234F1Z0" }
+  ]
+}</pre>
+          <p class="meta">price in rupees before GST; gst in percent (default 18); sku is made from the category and name when missing; unit defaults to pcs, category to general; stock, hsn, phone and gstin are optional.</p>
+        </details>
+      </section>
+    </div>
+    <script type="module" src="/src/data.ts"></script>
+  </body>
+</html>
