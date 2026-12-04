@@ -1,0 +1,195 @@
+//! `reserve_stock`: hold stock against an approved quote and open its order
+//! (docs/plan.md §2, §3). Stock and order change together or not at all.
+
+use serde::Serialize;
+use sqlx::sqlite::{SqliteConnection, SqlitePool};
+
+use crate::DbError;
+use crate::quote::QuoteLine;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct Order {
+    pub id: i64,
+    pub quote_id: i64,
+    /// `open`, `confirmed` or `cancelled`.
+    pub status: String,
+    /// `unpaid` or `paid`.
+    pub payment_status: String,
+    pub paid_at: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum OrderError {
+    #[error("quote {0} not found")]
+    QuoteNotFound(i64),
+    #[error("quote {quote_id} is {status} and cannot be ordered")]
+    QuoteClosed { quote_id: i64, status: String },
+    #[error("quote {quote_id} already has order {order_id}")]
+    AlreadyOrdered { quote_id: i64, order_id: i64 },
+    #[error("not enough stock for product {product_id}: need {requested}, have {available}")]
+    InsufficientStock { product_id: i64, requested: i64, available: i64 },
+    #[error(transparent)]
+    Db(#[from] DbError),
+}
+
+/// Reserve every line of `quote_id` and create its `open`, `unpaid` order; the quote
+/// becomes `approved`. Runs on `conn` so callers can include it in their own
+/// transaction; on error the caller must roll back (some lines may be reserved).
+pub async fn reserve_stock(conn: &mut SqliteConnection, quote_id: i64) -> Result<Order, OrderError> {
+    let (status, lines_json): (String, String) =
+        sqlx::query_as("SELECT status, lines_json FROM quotes WHERE id = ?")
+            .bind(quote_id)
+            .fetch_optional(&mut *conn)
+            .await?
+            .ok_or(OrderError::QuoteNotFound(quote_id))?;
+    if matches!(status.as_str(), "rejected" | "superseded") {
+        return Err(OrderError::QuoteClosed { quote_id, status });
+    }
+    let existing: Option<(i64,)> = sqlx::query_as("SELECT id FROM orders WHERE quote_id = ?")
+        .bind(quote_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    if let Some((order_id,)) = existing {
+        return Err(OrderError::AlreadyOrdered { quote_id, order_id });
+    }
+
+    let lines: Vec<QuoteLine> = serde_json::from_str(&lines_json)
+        .map_err(|e| DbError::Decode(format!("quote {quote_id} lines_json: {e}").into()))?;
+    for line in &lines {
+        // Check and decrement in one statement so concurrent reservations cannot oversell.
+        let done = sqlx::query(
+            "UPDATE products SET stock_qty = stock_qty - ?1 WHERE id = ?2 AND stock_qty >= ?1",
+        )
+        .bind(line.qty)
+        .bind(line.product_id)
+        .execute(&mut *conn)
+        .await?;
+        if done.rows_affected() == 0 {
+            let available: Option<(i64,)> =
+                sqlx::query_as("SELECT stock_qty FROM products WHERE id = ?")
+                    .bind(line.product_id)
+                    .fetch_optional(&mut *conn)
+                    .await?;
+            return Err(OrderError::InsufficientStock {
+                product_id: line.product_id,
+                requested: line.qty,
+                available: available.map_or(0, |(q,)| q),
+            });
+        }
+    }
+
+    sqlx::query("UPDATE quotes SET status = 'approved' WHERE id = ?")
+        .bind(quote_id)
+        .execute(&mut *conn)
+        .await?;
+    let order = sqlx::query_as(
+        "INSERT INTO orders (quote_id) VALUES (?)
+         RETURNING id, quote_id, status, payment_status, paid_at, created_at",
+    )
+    .bind(quote_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(order)
+}
+
+/// `reserve_stock` in its own transaction.
+pub async fn create_order(pool: &SqlitePool, quote_id: i64) -> Result<Order, OrderError> {
+    let mut tx = pool.begin().await?;
+    let order = reserve_stock(&mut tx, quote_id).await?;
+    tx.commit().await?;
+    Ok(order)
+}
+
+pub async fn get_order(pool: &SqlitePool, id: i64) -> Result<Option<Order>, DbError> {
+    sqlx::query_as(
+        "SELECT id, quote_id, status, payment_status, paid_at, created_at FROM orders WHERE id = ?",
+    )
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::quote::{LineInput, create_quote};
+    use crate::{catalog::check_stock, connect, seed};
+
+    async fn seeded(name: &str) -> SqlitePool {
+        let path = std::env::temp_dir().join(format!("quotient-{name}-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let pool = connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        seed(&pool).await.unwrap();
+        pool
+    }
+
+    fn line(product_id: i64, qty: i64) -> LineInput {
+        LineInput { product_id, qty, unit_price_paise: None }
+    }
+
+    #[tokio::test]
+    async fn reserves_stock_and_opens_order_once() {
+        let pool = seeded("order-ok").await;
+        // Seed stock: product 1 = 120, product 7 = 500.
+        let q = create_quote(&pool, 1, &[line(1, 20), line(7, 30)]).await.unwrap();
+        let order = create_order(&pool, q.id).await.unwrap();
+        assert_eq!(
+            (order.quote_id, order.status.as_str(), order.payment_status.as_str()),
+            (q.id, "open", "unpaid")
+        );
+        assert_eq!(check_stock(&pool, 1).await.unwrap(), Some(100));
+        assert_eq!(check_stock(&pool, 7).await.unwrap(), Some(470));
+        assert_eq!(get_order(&pool, order.id).await.unwrap(), Some(order.clone()));
+        let (status,): (String,) = sqlx::query_as("SELECT status FROM quotes WHERE id = ?")
+            .bind(q.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(status, "approved");
+
+        let again = create_order(&pool, q.id).await;
+        assert!(matches!(again, Err(OrderError::AlreadyOrdered { order_id, .. }) if order_id == order.id));
+        assert_eq!(check_stock(&pool, 1).await.unwrap(), Some(100));
+    }
+
+    #[tokio::test]
+    async fn short_stock_rolls_back_every_line() {
+        let pool = seeded("order-short").await;
+        // Line 1 fits (120 in stock); line 2 asks 11 of product 14, which has 10.
+        let q = create_quote(&pool, 1, &[line(1, 20), line(14, 11)]).await.unwrap();
+        let err = create_order(&pool, q.id).await.unwrap_err();
+        assert!(matches!(
+            err,
+            OrderError::InsufficientStock { product_id: 14, requested: 11, available: 10 }
+        ));
+        // Product 1 was decremented inside the transaction, then rolled back.
+        assert_eq!(check_stock(&pool, 1).await.unwrap(), Some(120));
+        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM orders")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(n, 0);
+
+        // The same product twice counts the total: 6 + 5 = 11 > 10.
+        let q = create_quote(&pool, 1, &[line(14, 6), line(14, 5)]).await.unwrap();
+        assert!(matches!(
+            create_order(&pool, q.id).await,
+            Err(OrderError::InsufficientStock { available: 4, .. })
+        ));
+        assert_eq!(check_stock(&pool, 14).await.unwrap(), Some(10));
+    }
+
+    #[tokio::test]
+    async fn closed_or_missing_quote_is_refused() {
+        let pool = seeded("order-closed").await;
+        let q = create_quote(&pool, 1, &[line(1, 1)]).await.unwrap();
+        crate::quote::set_quote_status(&pool, q.id, "rejected").await.unwrap();
+        assert!(matches!(
+            create_order(&pool, q.id).await,
+            Err(OrderError::QuoteClosed { .. })
+        ));
+        assert!(matches!(create_order(&pool, 999).await, Err(OrderError::QuoteNotFound(999))));
+        assert_eq!(check_stock(&pool, 1).await.unwrap(), Some(120));
+    }
+}
