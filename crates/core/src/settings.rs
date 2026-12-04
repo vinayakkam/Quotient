@@ -10,6 +10,10 @@ pub const GROQ_API_KEY: &str = "groq_api_key";
 pub const GROQ_MODEL: &str = "groq_model";
 pub const SHOP_UPI_ID: &str = "shop_upi_id";
 pub const SHOP_NAME: &str = "shop_name";
+/// The shop's GSTIN, printed on quotes. Optional: small shops below the GST threshold have none.
+pub const SHOP_GSTIN: &str = "shop_gstin";
+/// One-line shop address for the quote header.
+pub const SHOP_ADDRESS: &str = "shop_address";
 pub const TWILIO_ACCOUNT_SID: &str = "twilio_account_sid";
 pub const TWILIO_AUTH_TOKEN: &str = "twilio_auth_token";
 /// Twilio WhatsApp sender, e.g. `whatsapp:+14155238886` (the sandbox number).
@@ -19,11 +23,13 @@ pub const TWILIO_WHATSAPP_FROM: &str = "twilio_whatsapp_from";
 pub const PUBLIC_BASE_URL: &str = "public_base_url";
 
 /// Every setting the panel edits, with the environment variable it overrides.
-pub const KEYS: [(&str, &str); 8] = [
+pub const KEYS: [(&str, &str); 10] = [
     (GROQ_API_KEY, "GROQ_API_KEY"),
     (GROQ_MODEL, "GROQ_MODEL"),
     (SHOP_UPI_ID, "SHOP_UPI_ID"),
     (SHOP_NAME, "SHOP_NAME"),
+    (SHOP_GSTIN, "SHOP_GSTIN"),
+    (SHOP_ADDRESS, "SHOP_ADDRESS"),
     (TWILIO_ACCOUNT_SID, "TWILIO_ACCOUNT_SID"),
     (TWILIO_AUTH_TOKEN, "TWILIO_AUTH_TOKEN"),
     (TWILIO_WHATSAPP_FROM, "TWILIO_WHATSAPP_FROM"),
@@ -116,6 +122,26 @@ pub async fn lookup(
         .map(|v| (v, Source::Env)))
 }
 
+/// What the quote header shows about the shop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shop {
+    pub name: String,
+    pub gstin: Option<String>,
+    pub address: Option<String>,
+}
+
+pub async fn shop(pool: &SqlitePool) -> Result<Shop, DbError> {
+    let name = lookup(pool, SHOP_NAME, "SHOP_NAME")
+        .await?
+        .map_or_else(|| DEFAULT_SHOP_NAME.to_owned(), |(n, _)| n);
+    // A bad GSTIN in .env is left off the quote rather than printed.
+    let gstin = lookup(pool, SHOP_GSTIN, "SHOP_GSTIN")
+        .await?
+        .and_then(|(g, _)| crate::gstin::normalize(&g));
+    let address = lookup(pool, SHOP_ADDRESS, "SHOP_ADDRESS").await?.map(|(a, _)| a);
+    Ok(Shop { name, gstin, address })
+}
+
 /// The shop's UPI payee, if a UPI id is configured.
 pub async fn payee(pool: &SqlitePool) -> Result<Option<Payee>, DbError> {
     let Some((vpa, _)) = lookup(pool, SHOP_UPI_ID, "SHOP_UPI_ID").await? else {
@@ -173,5 +199,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(payee(&pool).await.unwrap().unwrap().name, "Patil Hardware");
+
+        set_setting(&pool, SHOP_GSTIN, Some("27aapfu0939f1zv")).await.unwrap();
+        set_setting(&pool, SHOP_ADDRESS, Some("Shop 4, MG Road, Pune")).await.unwrap();
+        let s = shop(&pool).await.unwrap();
+        assert_eq!(s.gstin.as_deref(), Some("27AAPFU0939F1ZV"));
+        assert_eq!(s.address.as_deref(), Some("Shop 4, MG Road, Pune"));
+        set_setting(&pool, SHOP_GSTIN, Some("27AAPFU0939F1ZX")).await.unwrap();
+        assert_eq!(shop(&pool).await.unwrap().gstin, None, "invalid GSTIN is not printed");
     }
 }

@@ -249,9 +249,9 @@ async fn get_metrics(State(db): State<SqlitePool>) -> Result<Json<Metrics>, ApiE
     Ok(Json(metrics::metrics(&db, baseline).await?))
 }
 
-/// The quote as `application/pdf`. Shop name from `SHOP_NAME`.
+/// The quote as `application/pdf`. Shop name, address and GSTIN from settings.
 async fn quote_pdf(State(db): State<SqlitePool>, Path(id): Path<i64>) -> Result<Response, ApiError> {
-    let shop = std::env::var("SHOP_NAME").unwrap_or_else(|_| "Quotient Demo Store".into());
+    let shop = settings::shop(&db).await?;
     let pdf = pdf::quote_pdf(&db, id, &shop)
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("quote {id} not found")))?;

@@ -5,6 +5,7 @@
 use sqlx::sqlite::SqlitePool;
 
 use crate::DbError;
+use crate::settings::Shop;
 use crate::quote::QuoteLine;
 
 const LINES_PER_PAGE: usize = 52;
@@ -19,17 +20,18 @@ struct Row {
     created_at: String,
     name: String,
     phone: Option<String>,
+    gstin: Option<String>,
 }
 
 /// The quote as a PDF, or `None` if the quote does not exist.
 pub async fn quote_pdf(
     pool: &SqlitePool,
     quote_id: i64,
-    shop_name: &str,
+    shop: &Shop,
 ) -> Result<Option<Vec<u8>>, DbError> {
     let row: Option<Row> = sqlx::query_as(
         "SELECT q.lines_json, q.subtotal_paise, q.tax_paise, q.total_paise, q.created_at,
-                c.name, c.phone
+                c.name, c.phone, c.gstin
          FROM quotes q
          JOIN enquiries e ON e.id = q.enquiry_id
          JOIN customers c ON c.id = e.customer_id
@@ -41,7 +43,7 @@ pub async fn quote_pdf(
     let Some(row) = row else {
         return Ok(None);
     };
-    let Row { lines_json, created_at, name, phone, .. } = row;
+    let Row { lines_json, created_at, name, phone, gstin, .. } = row;
     let (subtotal, tax, total) = (row.subtotal_paise, row.tax_paise, row.total_paise);
     let lines: Vec<QuoteLine> = serde_json::from_str(&lines_json)
         .map_err(|e| DbError::Decode(format!("quote {quote_id} lines_json: {e}").into()))?;
@@ -50,19 +52,30 @@ pub async fn quote_pdf(
         Some(p) => format!("{name} ({p})"),
         None => name,
     };
-    let mut text = vec![
-        format!("QUOTATION - {shop_name}"),
+    let mut text = vec![format!("QUOTATION - {}", shop.name)];
+    if let Some(address) = &shop.address {
+        text.push(address.clone());
+    }
+    if let Some(g) = &shop.gstin {
+        text.push(format!("GSTIN: {g}"));
+    }
+    text.extend([
         String::new(),
         format!("Quote no: {quote_id}"),
         format!("Date:     {created_at} UTC"),
         format!("Customer: {customer}"),
+    ]);
+    if let Some(g) = gstin {
+        text.push(format!("Customer GSTIN: {g}"));
+    }
+    text.extend([
         String::new(),
         format!(
             "{:>3}  {:<ITEM_WIDTH$} {:>6} {:<5} {:>10} {:>5} {:>11}",
             "#", "Item", "Qty", "Unit", "Rate", "GST", "Amount"
         ),
         "-".repeat(80),
-    ];
+    ]);
     for (i, l) in lines.iter().enumerate() {
         let item: String = l.name.chars().take(ITEM_WIDTH).collect();
         text.push(format!(
@@ -201,18 +214,26 @@ mod tests {
         // Seed enquiry 1 belongs to Ramesh Patil. 20 x PVC pipe @ 180 + 30 x elbow @ 8, 18%.
         let line = |product_id, qty| LineInput { product_id, qty, unit_price_paise: None };
         let q = create_quote(&pool, 1, &[line(1, 20), line(7, 30)]).await.unwrap();
-        let pdf = quote_pdf(&pool, q.id, "Shree Hardware (Pune)").await.unwrap().unwrap();
+        crate::customer::set_gstin(&pool, 1, Some("29AAGCB7383J1Z4")).await.unwrap();
+        let shop = Shop {
+            name: "Shree Hardware (Pune)".into(),
+            gstin: Some("27AAPFU0939F1ZV".into()),
+            address: Some("MG Road, Pune".into()),
+        };
+        let pdf = quote_pdf(&pool, q.id, &shop).await.unwrap().unwrap();
         assert_valid_xref(&pdf);
         // Kept for a manual look with a PDF reader: pdftotext <tmp>/quotient-sample-quote.pdf -
         std::fs::write(std::env::temp_dir().join("quotient-sample-quote.pdf"), &pdf).unwrap();
         let text = String::from_utf8(pdf).unwrap();
         assert!(text.contains("QUOTATION - Shree Hardware \\(Pune\\)"));
         assert!(text.contains("Ramesh Patil \\(+919820011001\\)"));
+        assert!(text.contains("(MG Road, Pune)") && text.contains("(GSTIN: 27AAPFU0939F1ZV)"));
+        assert!(text.contains("(Customer GSTIN: 29AAGCB7383J1Z4)"));
         assert!(text.contains("PVC Pipe 1/2 inch, 3 m, white"));
         assert!(text.contains("3840.00") && text.contains("691.20") && text.contains("4531.20"));
         assert!(text.contains("/Count 1"));
 
-        assert!(quote_pdf(&pool, 999, "x").await.unwrap().is_none());
+        assert!(quote_pdf(&pool, 999, &shop).await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -222,7 +243,9 @@ mod tests {
             .map(|_| LineInput { product_id: 30, qty: 1, unit_price_paise: None })
             .collect();
         let q = create_quote(&pool, 1, &lines).await.unwrap();
-        let pdf = quote_pdf(&pool, q.id, "Shop").await.unwrap().unwrap();
+        let shop = Shop { name: "Shop".into(), gstin: None, address: None };
+        let pdf = quote_pdf(&pool, q.id, &shop).await.unwrap().unwrap();
+        assert!(!String::from_utf8_lossy(&pdf).contains("GSTIN"));
         assert_valid_xref(&pdf);
         let text = String::from_utf8(pdf).unwrap();
         assert!(text.contains("/Count 2") && text.contains("(Page 2 of 2)"));
