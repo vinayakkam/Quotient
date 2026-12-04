@@ -39,7 +39,7 @@ Customer enquiry (chat / WhatsApp, free text)
 | `send_message` | Send text or document to the customer channel |
 | `schedule_followup` | Queue a payment reminder after a delay |
 
-LLM: Claude API with tool use. Structured output for parsing.
+LLM: Groq API (OpenAI-compatible, default model `openai/gpt-oss-120b`) with tool calling. JSON mode for parsing.
 
 ## 4. Owner control (approval gate)
 
@@ -79,7 +79,7 @@ Every agent action and owner decision is written to `audit_log`.
 ## 7. Stack
 
 - **Backend:** Rust, axum, tokio, SQLite (`crates/server`, `crates/core`).
-- **Agent:** Claude Messages API tool-use loop over HTTP (`crates/agent`).
+- **Agent:** Groq chat completions tool-calling loop over HTTP (`crates/agent`).
 - **Channel:** simulated chat endpoint first; Twilio WhatsApp sandbox as stretch.
 - **Documents:** PDF quote generation; UPI deep link + QR code.
 - **Scheduler:** tokio background task for follow-ups (demo delay in minutes).

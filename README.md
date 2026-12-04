@@ -7,7 +7,7 @@ AI operations copilot for Indian micro and small businesses: enquiry to quote to
 | Path | Contents | Owner |
 |---|---|---|
 | `crates/server` | axum HTTP API, background scheduler (binary `quotient-server`) | Both |
-| `crates/agent` | Claude API client and tool-use agent loop | P1 |
+| `crates/agent` | Groq LLM client and tool-use agent loop | P1 |
 | `crates/core` | Data layer: catalog, quotes, orders, approvals, audit log | P2 |
 | `web` | TypeScript + Vite client | Both |
 | `docs` | [plan](docs/plan.md), [task split](docs/TaskSplit.md) | — |
@@ -17,7 +17,7 @@ AI operations copilot for Indian micro and small businesses: enquiry to quote to
 Requires Rust (stable) and Node with pnpm.
 
 ```sh
-cp .env.example .env        # then set ANTHROPIC_API_KEY
+cp .env.example .env        # then set GROQ_API_KEY
 cargo run -p quotient-server   # API on http://localhost:3000
 cd web && pnpm install && pnpm dev   # web on http://localhost:5173, proxies /api to :3000
 ```
