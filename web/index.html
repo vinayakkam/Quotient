@@ -40,7 +40,8 @@
       <input id="shop_gstin" name="shop_gstin" type="text" maxlength="15" autocapitalize="characters" placeholder="27AAPFU0939F1ZV" />
 
       <h3>WhatsApp (Twilio, optional)</h3>
-      <p>Set the webhook in Twilio to <code>PUBLIC URL/api/whatsapp/webhook</code>. Messages are only accepted with a valid Twilio signature.</p>
+      <p>Step-by-step guide: <code>docs/whatsapp.md</code>. Messages are only accepted with a valid Twilio signature.</p>
+      <p id="wa-status" role="status">WhatsApp: checking...</p>
       <label for="twilio_account_sid">Account SID <span class="source" data-source="twilio_account_sid"></span></label>
       <input id="twilio_account_sid" name="twilio_account_sid" type="text" placeholder="AC..." />
 
@@ -59,6 +60,17 @@
       </div>
     </form>
     <p id="message" role="status"></p>
+
+    <h3>Check WhatsApp</h3>
+    <div class="row">
+      <button type="button" id="wa-check">Check connection</button>
+    </div>
+    <label for="wa-to">Send a test message to</label>
+    <input id="wa-to" type="tel" placeholder="+919820011001" />
+    <div class="row">
+      <button type="button" id="wa-test">Send test</button>
+    </div>
+    <p id="wa-message" role="status"></p>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -63,6 +63,7 @@ form.addEventListener("submit", async (e) => {
   try {
     render(await request("PUT", body));
     show("Saved.", "ok");
+    loadWhatsApp().catch(() => {});
   } catch (err) {
     show(`Not saved: ${(err as Error).message}`, "error");
   }
@@ -80,3 +81,54 @@ clearKey.addEventListener("click", async () => {
 request("GET")
   .then(render)
   .catch((err) => show(`Cannot load settings: ${(err as Error).message}`, "error"));
+
+// WhatsApp setup status (docs/whatsapp.md).
+const waStatus = document.querySelector<HTMLParagraphElement>("#wa-status")!;
+const waMessage = document.querySelector<HTMLParagraphElement>("#wa-message")!;
+const waTo = document.querySelector<HTMLInputElement>("#wa-to")!;
+
+type WaStatus = {
+  configured: boolean;
+  missing: string[];
+  webhook_url: string | null;
+  public_url_is_https: boolean;
+  account: { ok: boolean; name?: string; error?: string } | null;
+};
+
+function waShow(text: string, kind: "ok" | "error") {
+  waMessage.textContent = text;
+  waMessage.className = kind;
+}
+
+async function loadWhatsApp(check = false) {
+  const res = await fetch(`/api/whatsapp/status${check ? "?check=true" : ""}`);
+  const st = (await res.json()) as WaStatus;
+  const parts = [st.configured ? "WhatsApp: configured." : `WhatsApp: missing ${st.missing.join(", ")}.`];
+  if (st.webhook_url) parts.push(`Webhook URL for Twilio: ${st.webhook_url}`);
+  if (!st.public_url_is_https) parts.push("The public URL must start with https://.");
+  waStatus.textContent = parts.join(" ");
+  if (st.account) {
+    waShow(st.account.ok ? `Twilio account OK: ${st.account.name}` : `Twilio check failed: ${st.account.error}`,
+      st.account.ok ? "ok" : "error");
+  } else if (check) {
+    waShow("Fill in all four WhatsApp settings first.", "error");
+  }
+}
+
+document.querySelector("#wa-check")!.addEventListener("click", () => {
+  waShow("Checking...", "ok");
+  loadWhatsApp(true).catch((err) => waShow(`Check failed: ${(err as Error).message}`, "error"));
+});
+
+document.querySelector("#wa-test")!.addEventListener("click", async () => {
+  const res = await fetch("/api/whatsapp/test", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ to: waTo.value }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.ok) waShow(`Test message sent to ${data.to}.`, "ok");
+  else waShow(`Not sent: ${data.error ?? `HTTP ${res.status}`}`, "error");
+});
+
+loadWhatsApp().catch((err) => (waStatus.textContent = `WhatsApp status unavailable: ${(err as Error).message}`));
