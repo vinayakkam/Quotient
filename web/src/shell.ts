@@ -220,6 +220,7 @@ function mount() {
   const body = document.body;
   if (isCustomerView()) {
     body.querySelector('nav[aria-label="Pages"]')?.remove();
+    body.classList.add("shell-ready");
     return;
   }
   body.querySelector('nav[aria-label="Pages"]')?.remove();
@@ -234,7 +235,7 @@ function mount() {
   const frame = make("div", "frame");
   frame.append(sidebar(), main);
   body.prepend(skip, topBar(), frame, tabBar());
-  body.classList.add("has-shell");
+  body.classList.add("has-shell", "shell-ready");
   // Owner pages need a signed-in shop owner (P1/T38); show whose shop this is.
   requireLogin().then((me) => {
     if (!me) return;
