@@ -955,4 +955,27 @@ mod tests {
         unsafe { std::env::remove_var("CRON_SECRET") };
         assert_eq!(cron(bearer("test-cron-secret-123456")).await.0, StatusCode::NOT_FOUND, "off without a secret");
     }
+
+    /// DNS rebinding: a web page whose own name resolves to 127.0.0.1 sends the request
+    /// from the owner's browser, so the peer is local but the Host is the page's name.
+    /// That sign-up must get a new shop, never the database waiting for its owner.
+    #[tokio::test]
+    async fn rebinding_signup_cannot_claim_the_existing_shop() {
+        let s = setup("rebind", true).await;
+        let app = s.app.clone().layer(MockConnectInfo(LOCAL.parse::<SocketAddr>().unwrap()));
+        let body = json!({ "shop_name": "Attacker", "email": "x@evil.example", "password": "long enough pw" });
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/auth/signup")
+            .header("content-type", "application/json")
+            .header(header::HOST, "evil.example:3000")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        assert_eq!(app.oneshot(req).await.unwrap().status(), StatusCode::CREATED);
+        // The old shop still waits for its owner: a real local sign-up gets its data.
+        let (st, _, owner) = call(&s.app, LOCAL, "POST", "/api/auth/signup", None, signup_body("Patil Hardware", "p@p.in", false)).await;
+        assert_eq!(st, StatusCode::CREATED);
+        let (_, products, _) = call(&s.app, LOCAL, "GET", "/api/products", owner.as_deref(), None).await;
+        assert_eq!(products.as_array().unwrap().len(), 30, "the existing catalogue");
+    }
 }
