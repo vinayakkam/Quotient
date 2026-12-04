@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS customers (
     name   TEXT NOT NULL,
     phone  TEXT UNIQUE,                                   -- NULL allowed for chat-only customers
     notes  TEXT,
-    gstin  TEXT                                           -- B2B customers only
+    gstin  TEXT,                                          -- B2B customers only
+    link_token TEXT                                       -- secret of the customer's chat link
 );
 
 CREATE TABLE IF NOT EXISTS enquiries (

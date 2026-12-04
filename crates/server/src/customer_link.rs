@@ -1,0 +1,254 @@
+//! Customer chat links (docs/ui.md §3): a customer opens `/chat.html?c=<token>` on their
+//! phone and talks to the shop without the owner token. The token only reaches that
+//! customer's own thread, quotes and payment QR codes.
+//!
+//! Owner (owner token or this machine):
+//! POST   /api/customers/{id}/link   new link token (the old one stops working)
+//! DELETE /api/customers/{id}/link   turn the link off
+//!
+//! Customer (public, token in the path):
+//! GET  /api/c/{token}                                  name, shop name, thread
+//! POST /api/c/{token}/messages      {"message": "..."} -> ChatReply
+//! GET  /api/c/{token}/quotes/{id}/pdf                  own quotes only
+//! GET  /api/c/{token}/orders/{id}/payment-qr.svg       own orders only
+
+use std::sync::Arc;
+
+use axum::{
+    Json, Router,
+    extract::{Path, State, rejection::JsonRejection},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use quotient_agent::{ChatReply, Client, handle_message, llm_client};
+use quotient_core::{
+    SqlitePool,
+    chat::{self, ChatMessage},
+    customer::{self, Customer},
+    payment, pdf, settings,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::ApiError;
+use crate::limit::RateLimit;
+
+#[derive(Clone)]
+struct LinkState {
+    db: SqlitePool,
+    llm: Option<Client>,
+    limit: Arc<RateLimit>,
+}
+
+pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
+    Router::new()
+        .route("/api/customers/{id}/link", post(create).delete(revoke))
+        .route("/api/c/{token}", get(me))
+        .route("/api/c/{token}/messages", post(send))
+        .route("/api/c/{token}/quotes/{id}/pdf", get(quote_pdf))
+        .route("/api/c/{token}/orders/{id}/payment-qr.svg", get(payment_qr))
+        .with_state(LinkState {
+            db,
+            llm,
+            limit: Arc::new(RateLimit::from_env()),
+        })
+}
+
+fn not_found() -> ApiError {
+    // Same answer for a wrong token and someone else's quote: nothing to probe.
+    ApiError(StatusCode::NOT_FOUND, "link not found or turned off".into())
+}
+
+async fn customer_for(db: &SqlitePool, token: &str) -> Result<Customer, ApiError> {
+    customer::by_link(db, token).await?.ok_or_else(not_found)
+}
+
+/// Owner-side attachment URLs become the customer's own token URLs.
+fn rewrite(token: &str, mut m: ChatMessage) -> ChatMessage {
+    let fix = |u: Option<String>| {
+        u.map(|u| match u.strip_prefix("/api/") {
+            Some(rest) if !rest.starts_with("c/") => format!("/api/c/{token}/{rest}"),
+            _ => u,
+        })
+    };
+    m.pdf_url = fix(m.pdf_url);
+    m.qr_url = fix(m.qr_url);
+    m
+}
+
+async fn create(State(s): State<LinkState>, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
+    let token = customer::new_link(&s.db, id)
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("customer {id} not found")))?;
+    Ok(Json(json!({ "token": token, "path": format!("/chat.html?c={token}") })))
+}
+
+async fn revoke(State(s): State<LinkState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
+    if customer::revoke_link(&s.db, id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError(StatusCode::NOT_FOUND, format!("customer {id} not found")))
+    }
+}
+
+async fn me(State(s): State<LinkState>, Path(token): Path<String>) -> Result<Json<Value>, ApiError> {
+    let c = customer_for(&s.db, &token).await?;
+    let shop = settings::shop(&s.db).await?;
+    let messages: Vec<ChatMessage> = chat::list_messages(&s.db, c.id)
+        .await?
+        .into_iter()
+        .map(|m| rewrite(&token, m))
+        .collect();
+    Ok(Json(json!({
+        "customer": { "name": c.name },
+        "shop": { "name": shop.name },
+        "messages": messages,
+    })))
+}
+
+#[derive(Deserialize)]
+struct Inbound {
+    message: String,
+}
+
+async fn send(
+    State(s): State<LinkState>,
+    Path(token): Path<String>,
+    body: Result<Json<Inbound>, JsonRejection>,
+) -> Result<Json<ChatReply>, ApiError> {
+    let Json(m) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
+    let c = customer_for(&s.db, &token).await?;
+    if !s.limit.allow(&format!("customer:{}", c.id)) {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many messages; wait a minute".into(),
+        ));
+    }
+    let llm = match s.llm.clone() {
+        Some(l) => l,
+        None => llm_client(&s.db).await?.ok_or_else(|| {
+            ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the shop's assistant is offline; try again later".into(),
+            )
+        })?,
+    };
+    let mut reply = handle_message(&llm, &s.db, c.id, &m.message).await?;
+    reply.reply = reply.reply.map(|r| rewrite(&token, r));
+    Ok(Json(reply))
+}
+
+async fn quote_pdf(
+    State(s): State<LinkState>,
+    Path((token, id)): Path<(String, i64)>,
+) -> Result<Response, ApiError> {
+    let c = customer_for(&s.db, &token).await?;
+    if customer::of_quote(&s.db, id).await? != Some(c.id) {
+        return Err(not_found());
+    }
+    let shop = settings::shop(&s.db).await?;
+    let bytes = pdf::quote_pdf(&s.db, id, &shop).await?.ok_or_else(not_found)?;
+    let disposition = format!("inline; filename=\"quote-{id}.pdf\"");
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/pdf".to_string()),
+            (header::CONTENT_DISPOSITION, disposition),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+async fn payment_qr(
+    State(s): State<LinkState>,
+    Path((token, id)): Path<(String, i64)>,
+) -> Result<Response, ApiError> {
+    let c = customer_for(&s.db, &token).await?;
+    if customer::of_order(&s.db, id).await? != Some(c.id) {
+        return Err(not_found());
+    }
+    let payee = settings::payee(&s.db).await?.ok_or_else(|| {
+        ApiError(StatusCode::SERVICE_UNAVAILABLE, "payments are not set up".into())
+    })?;
+    let link = payment::create_payment_link(&s.db, id, &payee).await?;
+    Ok(([(header::CONTENT_TYPE, "image/svg+xml")], link.qr_svg).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Vec<u8>) {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        (status, to_bytes(res.into_body(), usize::MAX).await.unwrap().to_vec())
+    }
+
+    fn json_of(b: &[u8]) -> Value {
+        serde_json::from_slice(b).unwrap_or(Value::Null)
+    }
+
+    #[tokio::test]
+    async fn link_reaches_only_its_own_customer() {
+        let path = std::env::temp_dir().join(format!("quotient-api-link-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = quotient_core::connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
+        quotient_core::seed(&db).await.unwrap();
+        let app = router(db.clone(), None);
+
+        let (s, b) = call(&app, "POST", "/api/customers/1/link", None).await;
+        assert_eq!(s, StatusCode::OK);
+        let token = json_of(&b)["token"].as_str().unwrap().to_owned();
+        assert_eq!(json_of(&b)["path"], format!("/chat.html?c={token}"));
+
+        // A quote for customer 1 (seed enquiry 1) and one for customer 2 (seed enquiry 2).
+        let line = |product_id| quotient_core::quote::LineInput { product_id, qty: 1, unit_price_paise: None };
+        let own = quotient_core::quote::create_quote(&db, 1, &[line(1)]).await.unwrap();
+        let other = quotient_core::quote::create_quote(&db, 2, &[line(1)]).await.unwrap();
+        chat::add_outbound(
+            &db,
+            1,
+            "Your quote",
+            Some(1),
+            &chat::Attachments { pdf_url: Some(format!("/api/quotes/{}/pdf", own.id)), ..Default::default() },
+        )
+        .await
+        .unwrap();
+
+        let (s, b) = call(&app, "GET", &format!("/api/c/{token}"), None).await;
+        assert_eq!(s, StatusCode::OK);
+        let me = json_of(&b);
+        assert_eq!(me["customer"]["name"], "Ramesh Patil");
+        assert!(me["customer"].get("phone").is_none(), "only the name is shared");
+        let pdf_url = me["messages"][0]["pdf_url"].as_str().unwrap();
+        assert_eq!(pdf_url, format!("/api/c/{token}/quotes/{}/pdf", own.id));
+
+        let (s, b) = call(&app, "GET", pdf_url, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.starts_with(b"%PDF"));
+        let (s, _) = call(&app, "GET", &format!("/api/c/{token}/quotes/{}/pdf", other.id), None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "another customer's quote");
+
+        let (s, _) = call(&app, "GET", &format!("/api/c/{}", "0".repeat(48)), None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
+        let (s, _) = call(&app, "DELETE", "/api/customers/1/link", None).await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        let (s, _) = call(&app, "GET", &format!("/api/c/{token}"), None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "revoked");
+        let (s, _) = call(&app, "POST", "/api/customers/999/link", None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+}

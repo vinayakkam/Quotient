@@ -18,6 +18,7 @@ use serde_json::json;
 
 mod access;
 mod chat;
+mod customer_link;
 #[cfg(test)]
 mod e2e;
 mod enquiries;
@@ -79,6 +80,7 @@ fn router(db: SqlitePool, llm: Option<quotient_agent::Client>, guard: access::Gu
         .merge(inventory_api::router(db.clone()))
         .merge(enquiries::router(db.clone(), llm.clone()))
         .merge(whatsapp::router(db.clone(), llm.clone()))
+        .merge(customer_link::router(db.clone(), llm.clone()))
         .merge(chat::router(db.clone(), llm))
         .layer(axum::middleware::from_fn_with_state(guard, access::require_owner))
         // Outermost, so a rebinding page is refused before anything else runs.

@@ -37,8 +37,14 @@ const STATES: Record<string, string> = {
 const POLL_MS = 3000;
 let lastRendered = "";
 
+// Customer link (`?c=<token>`): the customer's own chat, no owner token, no customer
+// picker. Without it this page is the owner's simulator for any customer.
+const token = new URLSearchParams(location.search).get("c");
+const base = token ? `/api/c/${encodeURIComponent(token)}` : null;
+type Me = { customer: { name: string }; shop: { name: string }; messages: Message[] };
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await authFetch(path, init);
+  const res = base ? await fetch(path, init) : await authFetch(path, init);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
   return data as T;
@@ -91,6 +97,14 @@ function render(messages: Message[]) {
 }
 
 async function refresh() {
+  if (base) {
+    try {
+      render((await api<Me>(base)).messages);
+    } catch (err) {
+      status(`Cannot load chat: ${(err as Error).message}`, true);
+    }
+    return;
+  }
   const id = Number(select.value);
   if (!id) return;
   try {
@@ -116,12 +130,12 @@ form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const message = input.value.trim();
   if (!message) return;
-  const byPhone = phone.value.trim();
-  const body = byPhone ? { phone: byPhone, message } : { customer_id: Number(select.value), message };
+  const byPhone = base ? "" : phone.value.trim();
+  const body = base ? { message } : byPhone ? { phone: byPhone, message } : { customer_id: Number(select.value), message };
   sendButton.disabled = true;
   status("Sending...");
   try {
-    const r = await api<Reply>("/api/chat", {
+    const r = await api<Reply>(base ? `${base}/messages` : "/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -148,9 +162,41 @@ select.addEventListener("change", () => {
   refresh();
 });
 
-loadCustomers()
-  .then(refresh)
-  .catch((err) => status(`Cannot load customers: ${(err as Error).message}`, true));
+async function startCustomer() {
+  document.querySelector<HTMLElement>(".who")!.hidden = true;
+  const me = await api<Me>(base!);
+  document.querySelector("h1")!.textContent = me.shop.name;
+  document.title = `${me.shop.name} chat`;
+  status(`Hello ${me.customer.name}. Send what you need; the shop replies here.`);
+  render(me.messages);
+}
+
+// Owner: make a chat link for the selected customer to send them (WhatsApp, SMS).
+const shareOut = document.querySelector<HTMLParagraphElement>("#share-out")!;
+document.querySelector("#share")!.addEventListener("click", async () => {
+  const id = Number(select.value);
+  if (!id) return;
+  try {
+    const r = await api<{ path: string }>(`/api/customers/${id}/link`, { method: "POST" });
+    const url = `${location.origin}${r.path}`;
+    shareOut.hidden = false;
+    shareOut.textContent = `Link for this customer (old link stopped working): ${url}`;
+    await navigator.clipboard?.writeText(url).then(
+      () => (shareOut.textContent += " Copied."),
+      () => {},
+    );
+  } catch (err) {
+    status(`No link: ${(err as Error).message}`, true);
+  }
+});
+
+if (base) {
+  startCustomer().catch(() => status("This chat link does not work. Ask the shop for a new one.", true));
+} else {
+  loadCustomers()
+    .then(refresh)
+    .catch((err) => status(`Cannot load customers: ${(err as Error).message}`, true));
+}
 setInterval(refresh, POLL_MS);
 
 // Voice input with the browser's speech recognition (Chrome and Edge). The transcript is

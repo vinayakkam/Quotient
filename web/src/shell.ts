@@ -174,8 +174,17 @@ function tabBar() {
   return bar;
 }
 
+/// A customer's chat link (`/chat.html?c=...`) gets no owner navigation.
+function isCustomerView() {
+  return normalPath(location.pathname) === "/chat.html" && new URLSearchParams(location.search).has("c");
+}
+
 function mount() {
   const body = document.body;
+  if (isCustomerView()) {
+    body.querySelector('nav[aria-label="Pages"]')?.remove();
+    return;
+  }
   body.querySelector('nav[aria-label="Pages"]')?.remove();
   const main = make("main", "content");
   main.id = "content";

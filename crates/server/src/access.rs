@@ -45,6 +45,9 @@ fn is_loopback_name(name: &str) -> bool {
 /// own signature instead).
 const PUBLIC_PATHS: [&str; 2] = ["/api/health", "/api/whatsapp/webhook"];
 
+/// Customer chat links: each handler checks the link token in the path itself.
+const CUSTOMER_PREFIX: &str = "/api/c/";
+
 /// Shortest owner token accepted, so a guessable one is not mistaken for protection.
 const MIN_TOKEN_LEN: usize = 16;
 
@@ -90,6 +93,7 @@ pub async fn require_owner(State(guard): State<Guard>, mut req: Request, next: N
     // Same extractor the handlers use; no peer address means not local (fails closed).
     let peer = req.extract_parts::<ConnectInfo<SocketAddr>>().await.ok().map(|c| c.0);
     if PUBLIC_PATHS.contains(&req.uri().path())
+        || req.uri().path().starts_with(CUSTOMER_PREFIX)
         || is_direct_local(peer, req.headers())
         || guard.token_ok(req.headers())
     {
@@ -199,6 +203,8 @@ mod tests {
             .route("/api/health", get(|| async { "ok" }))
             .route("/api/whatsapp/webhook", post(|| async { "twiml" }))
             .route("/api/orders", get(|| async { "orders" }))
+            .route("/api/c/{token}", get(|| async { "customer chat" }))
+            .route("/api/customers/{id}/link", post(|| async { "new link" }))
             .layer(from_fn_with_state(guard, require_owner))
             .layer(MockConnectInfo(peer.parse::<SocketAddr>().unwrap()))
     }
@@ -242,6 +248,10 @@ mod tests {
         // Health and the Twilio webhook stay reachable.
         assert_eq!(status(&lan, "GET", "/api/health", &[]).await, StatusCode::OK);
         assert_eq!(status(&tunnel, "POST", "/api/whatsapp/webhook", &fwd).await, StatusCode::OK);
+
+        // Customer links: open (the handler checks the token); making a link is owner-only.
+        assert_eq!(status(&tunnel, "GET", "/api/c/abc", &fwd).await, StatusCode::OK);
+        assert_eq!(status(&tunnel, "POST", "/api/customers/1/link", &fwd).await, StatusCode::UNAUTHORIZED);
     }
 
     #[test]
