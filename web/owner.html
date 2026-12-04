@@ -6,7 +6,9 @@
     <title>Quotient owner</title>
     <style>
       * { box-sizing: border-box; }
-      body { font-family: system-ui, sans-serif; max-width: 960px; margin: 0 auto; padding: 16px; color: #1a1a1a; }
+      /* Light only for now: without this, a dark browser theme paints dark text on dark. */
+      :root { color-scheme: light; }
+      body { font-family: system-ui, sans-serif; max-width: 960px; margin: 0 auto; padding: 16px; color: #1a1a1a; background: #ffffff; }
       nav a { margin-right: 16px; }
       section { margin-top: 32px; }
       .card { border: 1px solid #d9d9d9; border-radius: 8px; padding: 12px; margin: 12px 0; }
@@ -20,6 +22,14 @@
       .error { color: #bd0a0a; }
       .ok { color: #067429; }
       #flash { min-height: 1.5em; }
+      .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+      .tile { border: 1px solid #d9d9d9; border-radius: 8px; padding: 12px; }
+      .tile .value { font-size: 24px; font-weight: 700; }
+      .tile .label { font-size: 13px; color: #595959; }
+      table { width: 100%; border-collapse: collapse; font-size: 14px; }
+      th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e7e7e7; vertical-align: top; }
+      td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      td.details { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; max-width: 420px; }
     </style>
   </head>
   <body>
@@ -27,10 +37,36 @@
     <h1>Owner</h1>
     <p id="flash" role="status"></p>
 
+    <section aria-labelledby="metrics-h">
+      <h2 id="metrics-h">Metrics</h2>
+      <div id="metrics" class="tiles"></div>
+    </section>
+
     <section aria-labelledby="approvals-h">
       <h2 id="approvals-h">Approval queue</h2>
       <p class="meta">Nothing reaches a customer until you approve it. Updates every few seconds.</p>
       <div id="approvals"></div>
+    </section>
+
+    <section aria-labelledby="orders-h">
+      <h2 id="orders-h">Orders</h2>
+      <table>
+        <thead>
+          <tr><th scope="col">Order</th><th scope="col">Customer</th><th scope="col">Total</th><th scope="col">Status</th><th scope="col">Quote</th><th scope="col">Payment</th></tr>
+        </thead>
+        <tbody id="orders"></tbody>
+      </table>
+    </section>
+
+    <section aria-labelledby="audit-h">
+      <h2 id="audit-h">Audit log</h2>
+      <p class="meta">Every customer message, agent step and owner decision, newest first.</p>
+      <table>
+        <thead>
+          <tr><th scope="col">Time (UTC)</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Details</th></tr>
+        </thead>
+        <tbody id="audit"></tbody>
+      </table>
     </section>
 
     <script type="module" src="/src/owner.ts"></script>

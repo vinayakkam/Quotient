@@ -1,4 +1,4 @@
-// Owner pages (P2/T14): approval queue first. Polls so new drafts appear without a reload.
+// Owner pages (P2/T14): metrics, approval queue, orders and audit log. Polls so new drafts appear without a reload.
 // All text is set with textContent, never innerHTML.
 
 type Approval = {
@@ -149,7 +149,131 @@ async function loadApprovals() {
   approvalsEl.replaceChildren(...(list.length ? list.map(card) : [el("p", "meta", "Nothing waiting.")]));
 }
 
-refreshers.push(loadApprovals);
+type Order = {
+  id: number;
+  quote_id: number;
+  customer_name: string;
+  total_paise: number;
+  status: string;
+  payment_status: string;
+  paid_at: string | null;
+};
+
+const ordersEl = document.querySelector<HTMLTableSectionElement>("#orders")!;
+
+function td(text: string, cls?: string) {
+  return el("td", cls, text);
+}
+
+function link(href: string, text: string) {
+  const a = el("a", undefined, text);
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener";
+  return a;
+}
+
+function orderRow(o: Order): HTMLTableRowElement {
+  const tr = el("tr");
+  const quote = el("td");
+  quote.append(link(`/api/quotes/${o.quote_id}/pdf`, `PDF #${o.quote_id}`));
+  const pay = el("td");
+  if (o.payment_status === "paid") {
+    pay.textContent = `Paid ${o.paid_at ?? ""}`;
+  } else if (o.status === "cancelled") {
+    pay.textContent = "Cancelled";
+  } else {
+    pay.append(link(`/api/orders/${o.id}/payment-qr.svg`, "UPI QR"), " ");
+    const ref = el("input");
+    ref.placeholder = "UPI ref (optional)";
+    ref.size = 14;
+    ref.setAttribute("aria-label", `UPI reference for order ${o.id}`);
+    const mark = el("button", undefined, "Mark paid");
+    mark.addEventListener("click", async () => {
+      busy = true;
+      try {
+        const body = ref.value.trim() ? { reference: ref.value.trim() } : {};
+        await api(`/api/orders/${o.id}/paid`, { method: "POST", body: JSON.stringify(body) });
+        say(`Order ${o.id} marked paid.`, "ok");
+      } catch (err) {
+        say(`Order ${o.id}: ${(err as Error).message}`, "error");
+      }
+      busy = false;
+      await refreshAll();
+    });
+    // Typing a reference must not be wiped by the next poll.
+    ref.addEventListener("focus", () => (busy = true));
+    ref.addEventListener("blur", () => (busy = false));
+    pay.append(ref, " ", mark);
+  }
+  tr.append(td(`#${o.id}`), td(o.customer_name), td(rupees(o.total_paise), "num"), td(o.status), quote, pay);
+  return tr;
+}
+
+async function loadOrders() {
+  if (busy) return;
+  const list = await api<Order[]>("/api/orders?limit=50");
+  if (!list.length) {
+    const empty = el("td", "meta", "No orders yet.");
+    empty.colSpan = 6;
+    ordersEl.replaceChildren(el("tr"));
+    ordersEl.firstElementChild!.append(empty);
+    return;
+  }
+  ordersEl.replaceChildren(...list.map(orderRow));
+}
+
+type AuditEntry = { id: number; actor: string; action: string; details: unknown; created_at: string };
+const auditEl = document.querySelector<HTMLTableSectionElement>("#audit")!;
+
+async function loadAudit() {
+  const list = await api<AuditEntry[]>("/api/audit?limit=50");
+  auditEl.replaceChildren(
+    ...list.map((e) => {
+      const tr = el("tr");
+      tr.append(td(e.created_at), td(e.actor), td(e.action), td(JSON.stringify(e.details), "details"));
+      return tr;
+    }),
+  );
+}
+
+type Metrics = {
+  time: { enquiries: number; quoted: number; median_ms: number; baseline_minutes: number; saved_minutes: number };
+  actions: { automatic: number; needed_approval: number; approved: number; edited: number; rejected: number; pending: number };
+  recovered: { total: number; substitutes_offered: number; clarifications: number; replanned: number };
+  orders: { total: number; paid: number; paid_paise: number; unpaid_paise: number };
+};
+const metricsEl = document.querySelector<HTMLDivElement>("#metrics")!;
+
+function count(n: number, noun: string) {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+function tile(value: string, label: string) {
+  const t = el("div", "tile");
+  t.append(el("div", "value", value), el("div", "label", label));
+  return t;
+}
+
+async function loadMetrics() {
+  const m = await api<Metrics>("/api/metrics");
+  metricsEl.replaceChildren(
+    tile(`${(m.time.median_ms / 1000).toFixed(1)} s`, `median per enquiry (manual: ${m.time.baseline_minutes} min)`),
+    tile(`${m.time.saved_minutes} min`, `saved on ${m.time.quoted} quoted enquiries`),
+    tile(`${m.actions.automatic}`, "actions done automatically"),
+    tile(
+      `${m.actions.needed_approval}`,
+      `needed you: ${m.actions.approved} approved, ${m.actions.edited} edited, ${m.actions.rejected} rejected, ${m.actions.pending} waiting`,
+    ),
+    tile(
+      `${m.recovered.total}`,
+      `errors recovered (${count(m.recovered.substitutes_offered, "substitute")}, ${count(m.recovered.clarifications, "question")}, ${count(m.recovered.replanned, "re-plan")})`,
+    ),
+    tile(rupees(m.orders.paid_paise), `paid on ${m.orders.paid} of ${m.orders.total} orders; ${rupees(m.orders.unpaid_paise)} unpaid`),
+  );
+}
+
+refreshers.push(loadMetrics, loadApprovals, loadOrders, loadAudit);
 refreshAll();
 setInterval(() => {
   if (!busy) refreshAll();
