@@ -127,3 +127,11 @@ CREATE TABLE IF NOT EXISTS product_images (
     bytes         BLOB    NOT NULL,
     updated_at    TEXT    NOT NULL DEFAULT (datetime('now'))
 );
+
+-- The shop's logo for quotes and invoices: one baseline JPEG (the settings page converts
+-- any picture to JPEG before upload, because PDFs embed JPEG as it is).
+CREATE TABLE IF NOT EXISTS shop_logo (
+    id          INTEGER PRIMARY KEY CHECK (id = 1),
+    bytes       BLOB    NOT NULL,
+    updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);

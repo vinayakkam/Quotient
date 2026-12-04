@@ -12,6 +12,7 @@ pub mod chat;
 pub mod customer;
 pub mod dashboard;
 pub mod dbview;
+pub mod doclayout;
 pub mod enquiry;
 pub mod followup;
 pub mod gstin;
@@ -20,7 +21,9 @@ pub mod metrics;
 pub mod order;
 pub mod payment;
 pub mod invoice;
+pub mod logo;
 pub mod pdf;
+pub mod pdfdoc;
 pub mod product_image;
 pub mod quote;
 pub mod search;
@@ -133,7 +136,8 @@ mod tests {
                 "product_images",
                 "products",
                 "quotes",
-                "settings"
+                "settings",
+                "shop_logo"
             ]
         );
 

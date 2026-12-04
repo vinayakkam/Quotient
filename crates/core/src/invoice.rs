@@ -1,4 +1,5 @@
-//! Tax invoice PDF for a paid order (P2/T28). Same plain A4 layout as the quote PDF,
+//! Tax invoice PDF for a paid order (P2/T28). Same A4 layout as the quote PDF (logo,
+//! party boxes, ruled tables; doclayout.rs),
 //! with what a GST tax invoice needs: invoice number and date, the shop's and (B2B) the
 //! customer's GSTIN, place of supply, HSN per line, and the tax split as CGST + SGST when
 //! the sale stays in the shop's state, or IGST when it crosses states.
@@ -12,11 +13,11 @@ use std::collections::BTreeMap;
 use sqlx::sqlite::SqlitePool;
 
 use crate::DbError;
-use crate::pdf::{percent, render, rupees};
+use crate::doclayout::{col, header, inr, nice_date, notes, parties, room, table, totals};
+use crate::pdf::percent;
+use crate::pdfdoc::{Doc, Font, MARGIN};
 use crate::quote::QuoteLine;
 use crate::settings::Shop;
-
-const ITEM_WIDTH: usize = 22;
 
 #[derive(Debug, thiserror::Error)]
 pub enum InvoiceError {
@@ -239,111 +240,137 @@ pub async fn invoice_pdf(pool: &SqlitePool, order_id: i64, shop: &Shop) -> Resul
         None => "Shop's own state (set the shop GSTIN to print it)".into(),
     };
 
-    let mut text = vec![format!("TAX INVOICE - {}", shop.name)];
-    if let Some(a) = &shop.address {
-        text.push(a.clone());
+    let number = invoice_number(order_id, &paid_date);
+    let logo = crate::logo::get(pool).await?;
+    let mut doc = Doc::new();
+    let mut y = header(
+        &mut doc,
+        shop,
+        logo.as_ref(),
+        "TAX INVOICE",
+        &[
+            ("Invoice no.", number.clone()),
+            ("Invoice date", nice_date(&paid_date)),
+            ("Order / Quote", format!("{order_id} / Q-{:05}", row.quote_id)),
+        ],
+    );
+    if shop.gstin.is_none() {
+        y = notes(&mut doc, y, "Shop GSTIN missing", &["Add the shop GSTIN in settings before giving this invoice to a customer.".into()]);
     }
-    text.push(match &shop.gstin {
-        Some(g) => format!("GSTIN: {g}"),
-        None => "GSTIN: not set. Add it in settings before giving this to a customer.".into(),
+    let mut bill = vec![row.name.clone()];
+    bill.extend(row.phone.clone());
+    bill.push(match &row.gstin {
+        Some(g) => format!("GSTIN {g}"),
+        None => "Unregistered (B2C)".into(),
     });
-    let customer = match &row.phone {
-        Some(p) => format!("{} ({p})", row.name),
-        None => row.name.clone(),
-    };
-    text.extend([
-        String::new(),
-        format!("Invoice no:      {}", invoice_number(order_id, &paid_date)),
-        format!("Invoice date:    {paid_date}"),
-        format!("Order / Quote:   {order_id} / {}", row.quote_id),
-        format!("Bill to:         {customer}"),
-        format!("Customer GSTIN:  {}", row.gstin.as_deref().unwrap_or("Unregistered (B2C)")),
-        format!("Place of supply: {place}"),
-        format!(
-            "Tax:             {}",
-            match s {
-                Supply::IntraState => "CGST + SGST (sale within the state)",
-                Supply::InterState => "IGST (sale to another state)",
-            }
+    y = parties(
+        &mut doc,
+        y,
+        ("Bill to", bill),
+        (
+            "Supply",
+            vec![
+                format!("Place of supply: {place}"),
+                match s {
+                    Supply::IntraState => "CGST + SGST (sale within the state)".into(),
+                    Supply::InterState => "IGST (sale to another state)".into(),
+                },
+                "Reverse charge: No".into(),
+            ],
         ),
-        String::new(),
-        format!(
-            "{:>2} {:<ITEM_WIDTH$} {:<8} {:>5} {:<4} {:>9} {:>11} {:>5} {:>10} {:>11}",
-            "#", "Item", "HSN", "Qty", "Unit", "Rate", "Taxable", "GST", "Tax", "Amount"
-        ),
-        "-".repeat(96),
-    ]);
+    );
+    let cols = [
+        col("#", 18.0, true),
+        col("Item", 128.0, false),
+        col("HSN", 44.0, false),
+        col("Qty", 32.0, true),
+        col("Unit", 30.0, false),
+        col("Rate", 56.0, true),
+        col("Taxable", 64.0, true),
+        col("GST", 30.0, true),
+        col("Tax", 52.0, true),
+        col("Amount", 65.0, true),
+    ];
     // Per rate: taxable, CGST, SGST, IGST.
     let mut by_rate: BTreeMap<i64, (i64, i64, i64, i64)> = BTreeMap::new();
+    let mut rows = Vec::new();
     for (i, l) in lines.iter().enumerate() {
-        let item: String = l.name.chars().take(ITEM_WIDTH).collect();
-        let unit: String = l.unit.chars().take(4).collect();
-        text.push(format!(
-            "{:>2} {:<ITEM_WIDTH$} {:<8} {:>5} {:<4} {:>9} {:>11} {:>4}% {:>10} {:>11}",
-            i + 1,
-            item,
-            hsn.get(&l.product_id).map_or("", String::as_str),
-            l.qty,
-            unit,
-            rupees(l.unit_price_paise),
-            rupees(l.amount_paise),
-            percent(l.gst_rate_bps),
-            rupees(l.tax_paise),
-            rupees(l.amount_paise + l.tax_paise),
-        ));
+        rows.push(vec![
+            (i + 1).to_string(),
+            l.name.clone(),
+            hsn.get(&l.product_id).cloned().unwrap_or_default(),
+            l.qty.to_string(),
+            l.unit.clone(),
+            inr(l.unit_price_paise),
+            inr(l.amount_paise),
+            format!("{}%", percent(l.gst_rate_bps)),
+            inr(l.tax_paise),
+            inr(l.amount_paise + l.tax_paise),
+        ]);
         let (c, sg, ig) = split(l.tax_paise, s);
         let e = by_rate.entry(l.gst_rate_bps).or_default();
         *e = (e.0 + l.amount_paise, e.1 + c, e.2 + sg, e.3 + ig);
     }
-    text.push("-".repeat(96));
-    text.push(String::new());
-    text.push("Tax summary".into());
-    match s {
-        Supply::IntraState => {
-            text.push(format!("{:>6} {:>13} {:>7} {:>11} {:>7} {:>11}", "GST", "Taxable", "CGST", "", "SGST", ""));
-            for (bps, (taxable, c, sg, _)) in &by_rate {
-                text.push(format!(
-                    "{:>5}% {:>13} {:>6}% {:>11} {:>6}% {:>11}",
-                    percent(*bps),
-                    rupees(*taxable),
-                    percent(bps / 2),
-                    rupees(*c),
-                    percent(bps - bps / 2),
-                    rupees(*sg)
-                ));
-            }
-        }
-        Supply::InterState => {
-            text.push(format!("{:>6} {:>13} {:>7} {:>11}", "GST", "Taxable", "IGST", ""));
-            for (bps, (taxable, _, _, ig)) in &by_rate {
-                text.push(format!("{:>5}% {:>13} {:>6}% {:>11}", percent(*bps), rupees(*taxable), percent(*bps), rupees(*ig)));
-            }
-        }
-    }
+    y = table(&mut doc, y, &cols, &rows, 8.0);
+
+    // Tax summary per rate.
+    y = room(&mut doc, y, 40.0 + 20.0 * by_rate.len() as f32);
+    doc.text(MARGIN, y + 4.0, Font::Bold, 7.5, 0.4, "TAX SUMMARY");
+    y += 12.0;
+    let summary: Vec<Vec<String>> = by_rate
+        .iter()
+        .map(|(bps, (taxable, c, sg, ig))| match s {
+            Supply::IntraState => vec![
+                format!("{}%", percent(*bps)),
+                inr(*taxable),
+                format!("{}%", percent(bps / 2)),
+                inr(*c),
+                format!("{}%", percent(bps - bps / 2)),
+                inr(*sg),
+            ],
+            Supply::InterState => vec![format!("{}%", percent(*bps)), inr(*taxable), format!("{}%", percent(*bps)), inr(*ig)],
+        })
+        .collect();
+    y = match s {
+        Supply::IntraState => table(
+            &mut doc,
+            y,
+            &[col("GST rate", 85.0, true), col("Taxable", 100.0, true), col("CGST rate", 80.0, true), col("CGST", 85.0, true), col("SGST rate", 80.0, true), col("SGST", 85.0, true)],
+            &summary,
+            8.0,
+        ),
+        Supply::InterState => table(
+            &mut doc,
+            y,
+            &[col("GST rate", 130.0, true), col("Taxable", 130.0, true), col("IGST rate", 125.0, true), col("IGST", 130.0, true)],
+            &summary,
+            8.0,
+        ),
+    };
+
     let (cgst, sgst, igst) = by_rate.values().fold((0, 0, 0), |a, v| (a.0 + v.1, a.1 + v.2, a.2 + v.3));
-    text.push(String::new());
-    let mut totals = vec![("Taxable value", row.subtotal_paise)];
-    match s {
-        Supply::IntraState => totals.extend([("CGST", cgst), ("SGST", sgst)]),
-        Supply::InterState => totals.push(("IGST", igst)),
-    }
-    totals.push(("Invoice total (Rs)", row.total_paise));
-    for (label, paise) in totals {
-        text.push(format!("{label:>82} {:>13}", rupees(paise)));
-    }
     debug_assert_eq!(cgst + sgst + igst, row.tax_paise);
-    text.extend([
-        String::new(),
-        format!("Amount in words: {}", amount_in_words(row.total_paise)),
-        String::new(),
-        match &reference {
-            Some(r) => format!("Paid in full by UPI, reference {r}, on {paid_at} UTC."),
-            None => format!("Paid in full on {paid_at} UTC."),
-        },
-        "Tax is not payable on reverse charge.".into(),
-        "This is a computer-generated invoice.".into(),
-    ]);
-    Ok(render(&text))
+    let mut sums = vec![("Taxable value".to_owned(), row.subtotal_paise)];
+    match s {
+        Supply::IntraState => sums.extend([("CGST".to_owned(), cgst), ("SGST".to_owned(), sgst)]),
+        Supply::InterState => sums.push(("IGST".to_owned(), igst)),
+    }
+    sums.push(("Invoice total".to_owned(), row.total_paise));
+    y = totals(&mut doc, y, &sums);
+    notes(
+        &mut doc,
+        y,
+        "Payment",
+        &[
+            format!("Amount in words: {}", amount_in_words(row.total_paise)),
+            match &reference {
+                Some(r) => format!("Paid in full by UPI, reference {r}, on {paid_at} UTC."),
+                None => format!("Paid in full on {paid_at} UTC."),
+            },
+            "This is a computer-generated invoice and needs no signature.".into(),
+        ],
+    );
+    Ok(doc.finish(|p, n| format!("Tax invoice {number}  |  Page {p} of {n}")))
 }
 
 #[cfg(test)]
@@ -416,19 +443,20 @@ mod tests {
         mark_paid(&pool, order, Some("412345678901")).await.unwrap();
         let pdf = invoice_pdf(&pool, order, &shop()).await.unwrap();
         std::fs::write(std::env::temp_dir().join("quotient-sample-invoice.pdf"), &pdf).unwrap();
-        let text = String::from_utf8(pdf).unwrap();
-        assert!(text.contains("TAX INVOICE - Shree Hardware"));
+        crate::pdf::tests::assert_valid_pdf(&pdf);
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("(TAX INVOICE)") && text.contains("(Shree Hardware"));
         let (ist,): (String,) = sqlx::query_as("SELECT date(paid_at, '+330 minutes') FROM orders WHERE id = ?")
             .bind(order)
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert!(text.contains(&invoice_number(order, &ist)) && text.contains(&format!("Invoice date:    {ist}")));
+        assert!(text.contains(&invoice_number(order, &ist)) && text.contains(&format!("({})", crate::doclayout::nice_date(&ist))));
         assert!(text.contains("Unregistered \\(B2C\\)"));
         assert!(text.contains("27 - Maharashtra"));
         assert!(text.contains("3917"));
         // 691.20 GST = 345.60 CGST + 345.60 SGST, no IGST.
-        assert!(text.contains("345.60") && text.contains("4531.20"));
+        assert!(text.contains("(345.60)") && text.contains("(Rs 4,531.20)"));
         assert!(text.contains("CGST") && !text.contains("(IGST"));
         assert!(text.contains("reference 412345678901"));
         assert!(text.contains("Four Thousand Five Hundred Thirty One and Twenty Paise"));
@@ -439,7 +467,9 @@ mod tests {
         let (pool, order) = paid_order("invoice-igst").await;
         crate::customer::set_gstin(&pool, 1, Some("29AAGCB7383J1Z4")).await.unwrap();
         mark_paid(&pool, order, None).await.unwrap();
-        let text = String::from_utf8(invoice_pdf(&pool, order, &shop()).await.unwrap()).unwrap();
+        let pdf = invoice_pdf(&pool, order, &shop()).await.unwrap();
+        crate::pdf::tests::assert_valid_pdf(&pdf);
+        let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("29 - Karnataka") && text.contains("29AAGCB7383J1Z4"));
         assert!(text.contains("IGST \\(sale to another state\\)"));
         assert!(!text.contains("CGST"));

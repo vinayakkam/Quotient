@@ -29,6 +29,7 @@ mod inventory_api;
 mod limit;
 mod product_images;
 mod settings_api;
+mod shop_logo;
 mod whatsapp;
 mod scheduler;
 
@@ -85,6 +86,7 @@ fn router(db: SqlitePool, llm: Option<quotient_agent::Client>, guard: access::Gu
         .merge(enquiries::router(db.clone(), llm.clone()))
         .merge(whatsapp::router(db.clone(), llm.clone()))
         .merge(product_images::router(db.clone()))
+        .merge(shop_logo::router(db.clone()))
         .merge(customer_link::router(db.clone(), llm.clone()))
         .merge(chat::router(db.clone(), llm))
         .layer(axum::middleware::from_fn_with_state(guard, access::require_owner))
