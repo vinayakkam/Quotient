@@ -4,7 +4,7 @@
 - **P2:** Kashish R Shetty. Data, API, documents, payments, scheduler, metrics.
 
 Rules:
-- Every task has its own branch, created from `main`. Work on that branch and merge into `main` when the task is done.
+- Every task has its own branch. Create it from the latest `main` only when you start the task. Merge it into `main` when the task is done.
 - Do tasks in ID order. Functionality first; UI tasks come last.
 - Tasks marked *stretch* are done only if time remains.
 
