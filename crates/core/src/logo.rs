@@ -1,20 +1,20 @@
-//! The shop logo printed on quotes and tax invoices. Stored as one JPEG in SQLite: PDF
-//! embeds JPEG directly, so no image library is needed. The settings page converts any
-//! picture to JPEG before upload.
+//! The shop logo printed on quotes and tax invoices. Stored as one JPEG or PNG in the
+//! shop's database. A PNG keeps its transparent background: the PDF blends it onto
+//! white (pdfdoc::Image).
 
 use crate::db::SqlitePool;
 
 use crate::DbError;
-use crate::pdfdoc::Jpeg;
+use crate::pdfdoc::Image;
 
 /// Largest logo accepted.
-pub const MAX_BYTES: usize = 512 * 1024;
+pub const MAX_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LogoError {
-    #[error("the logo must be a JPEG (the settings page converts pictures for you)")]
-    NotJpeg,
-    #[error("the logo is larger than 512 KB")]
+    #[error("the logo must be a PNG or JPEG up to 2000 pixels a side (the settings page converts pictures for you)")]
+    NotImage,
+    #[error("the logo is larger than 1 MB")]
     TooLarge,
     #[error(transparent)]
     Db(#[from] DbError),
@@ -25,7 +25,7 @@ pub async fn set(pool: &SqlitePool, bytes: &[u8]) -> Result<(u32, u32), LogoErro
     if bytes.len() > MAX_BYTES {
         return Err(LogoError::TooLarge);
     }
-    let jpeg = Jpeg::parse(bytes.to_vec()).ok_or(LogoError::NotJpeg)?;
+    let img = Image::parse(bytes.to_vec()).ok_or(LogoError::NotImage)?;
     crate::db::query(
         "INSERT INTO shop_logo (id, bytes) VALUES (1, ?)
          ON CONFLICT(id) DO UPDATE SET bytes = excluded.bytes, updated_at = datetime('now')",
@@ -33,14 +33,14 @@ pub async fn set(pool: &SqlitePool, bytes: &[u8]) -> Result<(u32, u32), LogoErro
     .bind(bytes)
     .execute(pool)
     .await?;
-    Ok((jpeg.width, jpeg.height))
+    Ok((img.width, img.height))
 }
 
-pub async fn get(pool: &SqlitePool) -> Result<Option<Jpeg>, DbError> {
+pub async fn get(pool: &SqlitePool) -> Result<Option<Image>, DbError> {
     let row: Option<(Vec<u8>,)> = crate::db::query_as("SELECT bytes FROM shop_logo WHERE id = 1")
         .fetch_optional(pool)
         .await?;
-    Ok(row.and_then(|(b,)| Jpeg::parse(b)))
+    Ok(row.and_then(|(b,)| Image::parse(b)))
 }
 
 /// When the logo last changed, for cache busting; `None` without a logo.
@@ -77,7 +77,10 @@ pub(crate) mod tests {
         assert_eq!(set(&pool, &tiny_jpeg()).await.unwrap(), (64, 32));
         assert_eq!(get(&pool).await.unwrap().unwrap().width, 64);
         assert!(version(&pool).await.unwrap().is_some());
-        assert!(matches!(set(&pool, b"\x89PNG\r\n").await, Err(LogoError::NotJpeg)));
+        assert!(matches!(set(&pool, b"\x89PNG\r\n").await, Err(LogoError::NotImage)));
+        // A transparent PNG is kept as PNG.
+        assert_eq!(set(&pool, &crate::pdfdoc::tests::transparent_png()).await.unwrap(), (2, 1));
+        assert_eq!(get(&pool).await.unwrap().unwrap().content_type, "image/png");
         assert!(matches!(set(&pool, &vec![0xFF; MAX_BYTES + 1]).await, Err(LogoError::TooLarge)));
         assert!(delete(&pool).await.unwrap());
         assert!(get(&pool).await.unwrap().is_none());

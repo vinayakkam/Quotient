@@ -14,6 +14,8 @@ sha2 = "0.11"
 libsql = { version = "0.9", default-features = false, features = ["core", "remote"] }
 quotient-derive = { version = "0.1.0", path = "../derive" }
 thiserror = "2.0.21"
+png = "0.17"
+flate2 = "1"
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }

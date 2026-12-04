@@ -3,7 +3,7 @@ import "./theme";
 import "./shell";
 import { icon } from "./shell";
 import { authFetch } from "./auth";
-import { toJpeg } from "./image";
+import { toLogo } from "./image";
 
 const statusEl = document.querySelector<HTMLSpanElement>("#status")!;
 const form = document.querySelector<HTMLFormElement>("#settings")!;
@@ -223,8 +223,8 @@ document.querySelector("#wa-test")!.addEventListener("click", async () => {
 
 loadWhatsApp().catch((err) => (waStatus.textContent = `WhatsApp status unavailable: ${(err as Error).message}`));
 
-// Shop logo for quotes and invoices (P1/T37). PDFs embed JPEG directly, so any picture
-// is redrawn here on white (JPEG has no transparency), at most 600 px, as JPEG.
+// Shop logo for quotes and invoices (P1/T37, P2/T31): at most 600 px, a PNG when the
+// picture can be transparent (printed on white in the PDFs), else a JPEG.
 const logoBox = document.querySelector<HTMLSpanElement>("#logo-box")!;
 const logoFile = document.querySelector<HTMLInputElement>("#logo-file")!;
 const logoRemove = document.querySelector<HTMLButtonElement>("#logo-remove")!;
@@ -253,8 +253,8 @@ logoFile.addEventListener("change", async () => {
   logoFile.value = "";
   if (!file) return;
   try {
-    const body = await toJpeg(file);
-    const res = await authFetch("/api/shop/logo", { method: "PUT", headers: { "content-type": "image/jpeg" }, body });
+    const body = await toLogo(file);
+    const res = await authFetch("/api/shop/logo", { method: "PUT", headers: { "content-type": body.type }, body });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
     await loadLogo();
     show("Logo saved. New quotes and invoices show it.", "ok");
