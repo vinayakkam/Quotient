@@ -1,6 +1,6 @@
 //! Tool-calling agent loop over the OpenAI-compatible chat format used by Groq.
 
-use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
+use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc, time::Instant};
 
 use serde_json::{Value, json};
 
@@ -72,6 +72,12 @@ pub struct Run {
     pub messages: Vec<Value>,
     /// Tool calls made, in order: (name, arguments, result or error).
     pub tool_calls: Vec<(String, Value, Result<Value, String>)>,
+    /// Model requests made (each may include client-side retries).
+    pub model_calls: u32,
+    /// Time waiting for the model, in milliseconds.
+    pub model_ms: u64,
+    /// Time running tools, in milliseconds.
+    pub tool_ms: u64,
 }
 
 pub struct Agent {
@@ -124,6 +130,8 @@ impl Agent {
         specs.sort_by(|a, b| a.name.cmp(&b.name));
         let specs: Vec<Value> = specs.iter().map(|t| t.spec()).collect();
         let mut tool_calls = Vec::new();
+        let (mut model_calls, mut model_ms, mut tool_ms) = (0u32, 0u64, 0u64);
+        let ms = |since: Instant| since.elapsed().as_millis() as u64;
 
         for _ in 0..self.max_steps {
             let mut body = json!({ "messages": messages });
@@ -131,7 +139,10 @@ impl Agent {
                 body["tools"] = json!(specs);
                 body["tool_choice"] = json!("auto");
             }
+            let started = Instant::now();
             let resp = self.chat_with_tool_retry(&body).await?;
+            model_calls += 1;
+            model_ms += ms(started);
             let msg = resp
                 .pointer("/choices/0/message")
                 .cloned()
@@ -151,6 +162,9 @@ impl Agent {
                     reply: content,
                     messages,
                     tool_calls,
+                    model_calls,
+                    model_ms,
+                    tool_ms,
                 });
             }
 
@@ -171,7 +185,12 @@ impl Agent {
                     ),
                     Ok(args) => {
                         let result = match self.tools.get(name) {
-                            Some(tool) => tool.call(args.clone()).await,
+                            Some(tool) => {
+                                let started = Instant::now();
+                                let result = tool.call(args.clone()).await;
+                                tool_ms += ms(started);
+                                result
+                            }
                             None => Err(format!("unknown tool `{name}`")),
                         };
                         (args, result)
@@ -325,5 +344,20 @@ mod tests {
                 .is_err()
         );
         assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn run_reports_model_calls_and_timings() {
+        let slow = Tool::new("slow", "waits", json!({ "type": "object" }), |_| async {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            Ok(json!("done"))
+        });
+        let (_, client) = mock(vec![tool_call("c1", "slow", "{}"), answer("ok")]).await;
+        let run = Agent::new(client, "sys", vec![slow])
+            .run("go")
+            .await
+            .unwrap();
+        assert_eq!(run.model_calls, 2);
+        assert!(run.tool_ms >= 30, "tool time {}", run.tool_ms);
     }
 }
