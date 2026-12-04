@@ -1,6 +1,7 @@
 //! Groq LLM client and tool-use agent loop (owner: P1).
 
 pub mod agent;
+pub mod channel;
 pub mod client;
 pub mod flow;
 pub mod parse;
@@ -9,6 +10,7 @@ mod test_util;
 pub mod tools;
 
 pub use agent::{Agent, AgentError, Run, Tool};
+pub use channel::{ChannelError, ChatReply, ChatState, handle_message};
 pub use client::{Client, Error};
 pub use flow::{FlowError, Outcome, Resumed, draft_quote, resume};
 pub use parse::{ParseError, ParsedEnquiry, RequestedItem, parse_enquiry};
