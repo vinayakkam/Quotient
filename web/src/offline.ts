@@ -6,11 +6,10 @@
 // Only a network failure falls back to the copy. A server answer, including "sign in
 // first", never does: the copy must not stand in for access the server refused.
 
+import { OFFLINE_MAX_AGE_MS as MAX_AGE_MS, OFFLINE_PREFIX as PREFIX, purgeStale } from "./offline-store";
 import { api, el } from "./ui";
 
-const PREFIX = "quotient-offline:v1:";
-/// A copy older than this is not shown at all.
-const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export { clearOffline } from "./offline-store";
 
 export type Loaded<T> = { data: T; savedAt: Date | null };
 
@@ -27,6 +26,7 @@ export async function cachedApi<T>(path: string): Promise<Loaded<T>> {
   try {
     const data = await api<T>(path);
     try {
+      purgeStale();
       localStorage.setItem(key, JSON.stringify({ at: Date.now(), data }));
     } catch {
       // Storage full or disabled: the page still works, just not offline.
@@ -40,11 +40,6 @@ export async function cachedApi<T>(path: string): Promise<Loaded<T>> {
     if (Date.now() - at > MAX_AGE_MS) throw e;
     return { data, savedAt: new Date(at) };
   }
-}
-
-/// Removes every saved copy (for example when the owner signs out of this device).
-export function clearOffline() {
-  for (const k of Object.keys(localStorage)) if (k.startsWith(PREFIX)) localStorage.removeItem(k);
 }
 
 function when(d: Date): string {

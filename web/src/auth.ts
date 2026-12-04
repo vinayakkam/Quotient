@@ -1,6 +1,8 @@
 // Owner token for using the pages from another device (the server's OWNER_TOKEN).
 // On the machine running the server no token is needed and none is asked for.
 
+import { clearOffline } from "./offline-store";
+
 const KEY = "quotient_owner_token";
 
 /// fetch() that adds `Authorization: Bearer <token>` when one is saved. If the server
@@ -16,6 +18,8 @@ export async function authFetch(path: string, init: RequestInit = {}): Promise<R
   if (res.status !== 401) return res;
   const body = await res.clone().json().catch(() => ({}));
   if (!String(body.error ?? "").includes("owner token")) return res;
+  // This browser is not (or no longer) allowed in: drop any offline copies of shop data.
+  clearOffline();
   const entered = await askToken();
   if (!entered) return res;
   localStorage.setItem(KEY, entered);
