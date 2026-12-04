@@ -85,6 +85,9 @@ function card(a: Approval): HTMLElement {
   const total = (a.payload.quote as Record<string, unknown> | undefined)?.total_paise ?? a.payload.amount_paise;
   const title = el("h3", undefined, `${LABELS[a.action_type] ?? a.action_type} #${a.id}${total !== undefined ? ` · ${rupees(total)}` : ""} `);
   if (a.payload.replanned_from !== undefined) title.append(badge("re-planned", "info"));
+  const open = el("a", undefined, "Open details");
+  open.href = `/approval.html?id=${a.id}`;
+  title.append(" ", open);
   box.append(title);
   box.append(el("div", "meta", `Requested ${a.created_at} UTC`));
   const text = a.payload.customer_message ?? a.payload.summary;
