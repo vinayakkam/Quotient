@@ -110,6 +110,16 @@ pub async fn get_order(pool: &SqlitePool, id: i64) -> Result<Option<Order>, DbEr
         .await
 }
 
+/// The order opened for a quote (on approval), if any.
+pub async fn order_for_quote(pool: &SqlitePool, quote_id: i64) -> Result<Option<Order>, DbError> {
+    sqlx::query_as(
+        "SELECT id, quote_id, status, payment_status, paid_at, created_at FROM orders WHERE quote_id = ?",
+    )
+    .bind(quote_id)
+    .fetch_optional(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
