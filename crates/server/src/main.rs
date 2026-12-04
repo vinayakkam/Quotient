@@ -1,7 +1,7 @@
 use axum::{
     Json, Router,
     extract::{Path, Query, State, rejection::JsonRejection},
-    http::StatusCode,
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -9,6 +9,7 @@ use quotient_core::{
     SqlitePool,
     approval::{self, Approval, ApprovalError, Decision},
     audit::{self, AuditEntry},
+    pdf,
     order::OrderError,
 };
 use serde_json::json;
@@ -53,6 +54,7 @@ fn app(db: SqlitePool) -> Router {
         .route("/api/approvals/{id}", get(get_approval))
         .route("/api/approvals/{id}/decision", post(decide))
         .route("/api/audit", get(audit_log))
+        .route("/api/quotes/{id}/pdf", get(quote_pdf))
         .with_state(db)
 }
 
@@ -114,6 +116,20 @@ async fn audit_log(
 ) -> Result<Json<Vec<AuditEntry>>, ApiError> {
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
     Ok(Json(audit::list(&db, limit).await?))
+}
+
+/// The quote as `application/pdf`. Shop name from `SHOP_NAME`.
+async fn quote_pdf(State(db): State<SqlitePool>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let shop = std::env::var("SHOP_NAME").unwrap_or_else(|_| "Quotient Demo Store".into());
+    let pdf = pdf::quote_pdf(&db, id, &shop)
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("quote {id} not found")))?;
+    let disposition = format!("inline; filename=\"quote-{id}.pdf\"");
+    Ok((
+        [(header::CONTENT_TYPE, "application/pdf".to_string()), (header::CONTENT_DISPOSITION, disposition)],
+        pdf,
+    )
+        .into_response())
 }
 
 /// Body: `{"decision": "approve", "note"?}`, `{"decision": "edit", "payload": {...}, "note"?}`
@@ -207,6 +223,18 @@ mod tests {
         assert_eq!(s, StatusCode::NOT_FOUND);
         let (s, _) = call(&app, "POST", "/api/approvals/999/decision", Some(json!({"decision": "approve"}))).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
+        let res = app
+            .clone()
+            .oneshot(Request::get(format!("/api/quotes/{fits}/pdf")).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "application/pdf");
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        assert!(bytes.starts_with(b"%PDF-1.4"));
+        let (s, _) = call(&app, "GET", "/api/quotes/999/pdf", None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
         let (s, log) = call(&app, "GET", "/api/audit?limit=2", None).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(log.as_array().unwrap().len(), 2);
