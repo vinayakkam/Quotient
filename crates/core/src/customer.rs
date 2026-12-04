@@ -150,6 +150,17 @@ pub async fn find_or_create_by_phone(
     Ok(Some((created, true)))
 }
 
+/// A new customer with only a name: a walk-in who left no phone number.
+pub async fn create_walk_in(pool: &SqlitePool, name: &str) -> Result<Customer, DbError> {
+    sqlx::query_as(
+        "INSERT INTO customers (name, notes) VALUES (?, 'Walk-in, added by the owner')
+         RETURNING id, name, phone, notes, gstin, link_token",
+    )
+    .bind(name.trim())
+    .fetch_one(pool)
+    .await
+}
+
 /// A customer with their totals, for the owner's customer list. `has_link` says whether
 /// a chat link is active; the token itself is not included.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
