@@ -11,10 +11,12 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use quotient_agent::{Client, FlowError, Outcome, draft_quote, llm_client};
+use axum::extract::rejection::JsonRejection;
+use quotient_agent::{Client, FlowError, Outcome, draft_quote, llm_client, resolve_customer};
 use quotient_core::{
     SqlitePool,
-    audit::{self, AuditEntry},
+    audit::{self, Actor, AuditEntry},
+    customer,
     enquiry::{self, Enquiry},
     quote::{self, Quote},
 };
@@ -32,7 +34,7 @@ struct EnquiryState {
 
 pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
     Router::new()
-        .route("/api/enquiries", get(list))
+        .route("/api/enquiries", get(list).post(create))
         .route("/api/enquiries/{id}", get(detail))
         .route("/api/enquiries/{id}/retry", post(retry))
         .route("/api/enquiries/{id}/history", get(history))
@@ -181,6 +183,99 @@ async fn retry(
     }))
 }
 
+/// An enquiry the owner types in: a phone call or a walk-in. The customer is an existing
+/// one (`customer_id`), found or added by `phone` (+ `name`), or a new walk-in by `name`.
+#[derive(Deserialize)]
+struct NewEnquiry {
+    customer_id: Option<i64>,
+    phone: Option<String>,
+    name: Option<String>,
+    /// `phone` or `walk_in`.
+    channel: String,
+    text: String,
+}
+
+const MAX_TEXT: usize = 2000;
+
+/// Saves the enquiry and runs the agent on it, like a chat message but with nothing sent
+/// to the customer: the quote waits in the approval queue as usual. A model failure still
+/// answers 200 with `state: "failed"`, since the enquiry is saved and can be retried.
+async fn create(
+    State(s): State<EnquiryState>,
+    body: Result<Json<NewEnquiry>, JsonRejection>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let bad = |m: String| ApiError(StatusCode::BAD_REQUEST, m);
+    let Json(n) = body.map_err(|e| bad(e.body_text()))?;
+    if !matches!(n.channel.as_str(), "phone" | "walk_in") {
+        return Err(bad(format!("channel must be phone or walk_in, not {:?}", n.channel)));
+    }
+    let text = n.text.trim();
+    if text.is_empty() {
+        return Err(bad("write what the customer asked for".into()));
+    }
+    if text.chars().count() > MAX_TEXT {
+        return Err(bad(format!("an enquiry is limited to {MAX_TEXT} characters")));
+    }
+    let phone = n.phone.as_deref().map(str::trim).filter(|p| !p.is_empty());
+    let name = n.name.as_deref().map(str::trim).filter(|p| !p.is_empty());
+    if let Some(name) = name
+        && name.chars().count() > 100
+    {
+        return Err(bad("a name is limited to 100 characters".into()));
+    }
+    // Check the key before saving anything, so a missing key leaves no stray enquiry.
+    let llm = match s.llm.clone() {
+        Some(c) => c,
+        None => llm_client(&s.db).await?.ok_or_else(|| {
+            ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Groq API key is not set: add it in the settings panel".into(),
+            )
+        })?,
+    };
+    let customer_id = match (n.customer_id, phone, name) {
+        (Some(id), _, _) => {
+            if customer::get_customer(&s.db, id).await?.is_none() {
+                return Err(ApiError(StatusCode::NOT_FOUND, format!("customer {id} not found")));
+            }
+            id
+        }
+        (None, Some(_), _) => resolve_customer(&s.db, None, phone, name)
+            .await
+            .map_err(|e| bad(e.to_string()))?,
+        (None, None, Some(name)) => {
+            let c = customer::create_walk_in(&s.db, name).await?;
+            let details = json!({ "customer_id": c.id, "name": c.name });
+            audit::record(&s.db, Actor::Owner, "customer.created", &details).await?;
+            c.id
+        }
+        (None, None, None) => return Err(bad("pick a customer, or give a phone number or a name".into())),
+    };
+
+    let id = enquiry::create_enquiry(&s.db, customer_id, text).await?;
+    let details = json!({ "enquiry_id": id, "customer_id": customer_id, "channel": n.channel, "text": text });
+    audit::record(&s.db, Actor::Owner, "enquiry.entered", &details).await?;
+    let base = json!({ "enquiry_id": id, "customer_id": customer_id });
+    let state = match draft_quote(&llm, &s.db, id).await {
+        Ok(Outcome::Clarify { question }) => json!({ "state": "clarifying", "question": question }),
+        Ok(Outcome::Quoted { approval_id, .. }) => {
+            json!({ "state": "awaiting_approval", "approval_id": approval_id })
+        }
+        Ok(Outcome::NoQuote { summary, in_catalogue }) => json!({
+            "state": if in_catalogue { "out_of_stock" } else { "no_match" },
+            "summary": summary,
+        }),
+        Err(FlowError::Db(db)) => return Err(db.into()),
+        Err(e) => {
+            tracing::error!("owner enquiry {id} failed: {e}");
+            json!({ "state": "failed", "error": e.to_string() })
+        }
+    };
+    let mut out = base;
+    out.as_object_mut().unwrap().extend(state.as_object().unwrap().clone());
+    Ok((StatusCode::CREATED, Json(out)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,5 +373,59 @@ mod tests {
         assert!(actions.contains(&"approval.requested"), "{actions:?}");
         let (s, _) = call(&app, "GET", "/api/enquiries/999").await;
         assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    async fn post_json(app: &Router, uri: &str, body: Value) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn owner_enters_walk_in_enquiry() {
+        let path =
+            std::env::temp_dir().join(format!("quotient-api-new-enquiry-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = quotient_core::connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
+        quotient_core::seed(&db).await.unwrap();
+        // Seed has 6 enquiries; the walk-in's is 7, which the fake model quotes.
+        let app = router(db.clone(), Some(fake_groq().await));
+
+        for (body, want) in [
+            (json!({"channel": "email", "name": "A", "text": "x"}), StatusCode::BAD_REQUEST),
+            (json!({"channel": "walk_in", "name": "A", "text": "  "}), StatusCode::BAD_REQUEST),
+            (json!({"channel": "walk_in", "text": "2 bulbs"}), StatusCode::BAD_REQUEST),
+            (json!({"channel": "phone", "phone": "12", "text": "2 bulbs"}), StatusCode::BAD_REQUEST),
+            (json!({"channel": "phone", "customer_id": 999, "text": "2 bulbs"}), StatusCode::NOT_FOUND),
+        ] {
+            let (s, b) = post_json(&app, "/api/enquiries", body).await;
+            assert_eq!(s, want, "{b}");
+        }
+        let (_, all) = call(&app, "GET", "/api/enquiries").await;
+        assert_eq!(all.as_array().unwrap().len(), 6, "a refused request saves nothing");
+
+        let (s, b) = post_json(
+            &app,
+            "/api/enquiries",
+            json!({"channel": "walk_in", "name": "Counter customer", "text": "Need 2 LED bulb 9W"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{b}");
+        assert_eq!((b["enquiry_id"].clone(), b["state"].clone()), (json!(7), json!("awaiting_approval")));
+        let c = customer::get_customer(&db, b["customer_id"].as_i64().unwrap()).await.unwrap().unwrap();
+        assert_eq!((c.name.as_str(), c.phone), ("Counter customer", None));
+        // Nothing goes to a chat: the owner typed it, the customer is not on a link.
+        assert!(quotient_core::chat::list_messages(&db, c.id).await.unwrap().is_empty());
+        let log = audit::for_enquiry(&db, 7).await.unwrap();
+        assert!(log.iter().any(|e| e.action == "enquiry.entered" && e.actor == "owner" && e.details["channel"] == "walk_in"));
     }
 }
