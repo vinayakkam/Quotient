@@ -71,6 +71,8 @@ body.has-shell { max-width: none; padding: 0; }
   text-align: center;
 }
 
+.topbar .install { min-height: 40px; padding: 0 var(--space-3); flex: none; }
+
 /* ---- Sidebar and content ---- */
 
 .frame { display: grid; grid-template-columns: 228px minmax(0, 1fr); min-height: calc(100vh - 60px); }

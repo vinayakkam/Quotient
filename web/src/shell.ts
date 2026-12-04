@@ -5,6 +5,7 @@
 // Slots other tasks fill in: #global-search (P2/T26), #notify-count (P1/T31).
 
 import "./shell.css";
+import { installButton } from "./pwa";
 import { cycleTheme, savedTheme, type Theme } from "./theme";
 
 type Link = { label: string; href: string; icon: keyof typeof ICONS };
@@ -143,7 +144,7 @@ function topBar() {
   count.hidden = true;
   bell.append(icon("bell"), count);
 
-  bar.append(brand, search, bell, themeButton());
+  bar.append(brand, search, bell, installButton("Install"), themeButton());
   return bar;
 }
 
