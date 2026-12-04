@@ -17,6 +17,8 @@ use quotient_core::{
 use serde_json::json;
 
 mod chat;
+#[cfg(test)]
+mod e2e;
 mod enquiries;
 mod settings_api;
 mod scheduler;
