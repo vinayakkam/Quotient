@@ -4,6 +4,7 @@
 import "./theme.css";
 import "./theme";
 import "./shell";
+import { cachedApi, markStale } from "./offline";
 import { ago, api, el, rupees, say } from "./ui";
 
 type Order = {
@@ -125,10 +126,11 @@ function card(o: Order): HTMLElement {
 
 async function load() {
   if (busy) return;
-  const p = new URLSearchParams({ limit: "200" });
-  if (payment) p.set("payment", payment);
   try {
-    const [shown, all] = await Promise.all([api<Order[]>(`/api/orders?${p}`), api<Order[]>("/api/orders?limit=500")]);
+    // One list, filtered here, so every tab still works from the offline copy.
+    const { data: all, savedAt } = await cachedApi<Order[]>("/api/orders?limit=500");
+    markStale(savedAt, load);
+    const shown = payment ? all.filter((o) => o.payment_status === payment) : all;
     listEl.replaceChildren(...(shown.length ? shown.map(card) : [el("p", "empty", "No orders here.")]));
     if (focusId) {
       const target = document.getElementById(`order-${focusId}`);
