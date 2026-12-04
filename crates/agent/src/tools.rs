@@ -110,7 +110,8 @@ fn find_substitute(pool: SqlitePool) -> Tool {
     Tool::new(
         "find_substitute",
         "Up to 3 similar in-stock products (same category, closest price) when a product is out \
-         of stock or short. Offer them to the customer; never swap silently.",
+         of stock or short. Only use one that is the same or higher size, gauge or rating than \
+         what was asked, never lower. Offer it to the customer; never swap silently.",
         json!({
             "type": "object",
             "properties": {
