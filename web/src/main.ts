@@ -2,6 +2,7 @@ import "./theme.css";
 import "./theme";
 import "./shell";
 import { icon } from "./shell";
+import { authFetch } from "./auth";
 
 const statusEl = document.querySelector<HTMLSpanElement>("#status")!;
 const form = document.querySelector<HTMLFormElement>("#settings")!;
@@ -209,3 +210,69 @@ document.querySelector("#wa-test")!.addEventListener("click", async () => {
 });
 
 loadWhatsApp().catch((err) => (waStatus.textContent = `WhatsApp status unavailable: ${(err as Error).message}`));
+
+// Shop logo for quotes and invoices (P1/T37). PDFs embed JPEG directly, so any picture
+// is redrawn here on white (JPEG has no transparency), at most 600 px, as JPEG.
+const logoBox = document.querySelector<HTMLSpanElement>("#logo-box")!;
+const logoFile = document.querySelector<HTMLInputElement>("#logo-file")!;
+const logoRemove = document.querySelector<HTMLButtonElement>("#logo-remove")!;
+let logoUrl: string | null = null;
+
+async function loadLogo() {
+  const res = await authFetch(`/api/shop/logo?t=${Date.now()}`);
+  if (logoUrl) URL.revokeObjectURL(logoUrl);
+  logoUrl = null;
+  if (!res.ok) {
+    logoBox.replaceChildren("No logo");
+    logoRemove.hidden = true;
+    return;
+  }
+  logoUrl = URL.createObjectURL(await res.blob());
+  const img = document.createElement("img");
+  img.src = logoUrl;
+  img.alt = "Shop logo";
+  logoBox.replaceChildren(img);
+  logoRemove.hidden = false;
+}
+
+async function toJpeg(file: File, max = 600): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/jpeg", 0.9));
+  if (!blob) throw new Error("this picture could not be read");
+  return blob;
+}
+
+document.querySelector("#logo-upload")!.addEventListener("click", () => logoFile.click());
+logoFile.addEventListener("change", async () => {
+  const file = logoFile.files?.[0];
+  logoFile.value = "";
+  if (!file) return;
+  try {
+    const body = await toJpeg(file);
+    const res = await authFetch("/api/shop/logo", { method: "PUT", headers: { "content-type": "image/jpeg" }, body });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
+    await loadLogo();
+    show("Logo saved. New quotes and invoices show it.", "ok");
+  } catch (err) {
+    show(`Logo not saved: ${(err as Error).message}`, "error");
+  }
+});
+logoRemove.addEventListener("click", async () => {
+  const res = await authFetch("/api/shop/logo", { method: "DELETE" });
+  if (res.ok || res.status === 404) {
+    await loadLogo();
+    show("Logo removed.", "ok");
+  } else {
+    show(`Logo not removed: HTTP ${res.status}`, "error");
+  }
+});
+loadLogo().catch(() => {});

@@ -1,15 +1,14 @@
-//! Quote PDF (docs/plan.md §2): a plain A4 quotation built from the stored quote, its
-//! enquiry's customer and the shop name. Hand-written PDF 1.4 with the built-in Courier
-//! font, so there is no font file or PDF dependency and columns line up.
+//! Quote PDF (docs/plan.md §2): an A4 quotation built from the stored quote, its
+//! enquiry's customer, the shop details and logo, in the shared layout of doclayout.rs.
 
 use sqlx::sqlite::SqlitePool;
 
 use crate::DbError;
+use crate::doclayout::{col, header, inr, nice_date, notes, parties, table, totals};
+use crate::pdfdoc::Doc;
 use crate::settings::Shop;
 use crate::quote::QuoteLine;
 
-const LINES_PER_PAGE: usize = 52;
-const ITEM_WIDTH: usize = 32;
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -48,59 +47,74 @@ pub async fn quote_pdf(
     let lines: Vec<QuoteLine> = serde_json::from_str(&lines_json)
         .map_err(|e| DbError::Decode(format!("quote {quote_id} lines_json: {e}").into()))?;
 
-    let customer = match phone {
-        Some(p) => format!("{name} ({p})"),
-        None => name,
-    };
-    let mut text = vec![format!("QUOTATION - {}", shop.name)];
-    if let Some(address) = &shop.address {
-        text.push(address.clone());
-    }
-    if let Some(g) = &shop.gstin {
-        text.push(format!("GSTIN: {g}"));
-    }
-    text.extend([
-        String::new(),
-        format!("Quote no: {quote_id}"),
-        format!("Date:     {created_at} UTC"),
-        format!("Customer: {customer}"),
-    ]);
-    if let Some(g) = gstin {
-        text.push(format!("Customer GSTIN: {g}"));
-    }
-    text.extend([
-        String::new(),
-        format!(
-            "{:>3}  {:<ITEM_WIDTH$} {:>6} {:<5} {:>10} {:>5} {:>11}",
-            "#", "Item", "Qty", "Unit", "Rate", "GST", "Amount"
+    let logo = crate::logo::get(pool).await?;
+    let mut doc = Doc::new();
+    let mut y = header(
+        &mut doc,
+        shop,
+        logo.as_ref(),
+        "QUOTATION",
+        &[("Quote no.", format!("Q-{quote_id:05}")), ("Date", nice_date(&created_at))],
+    );
+    let mut bill = vec![name];
+    bill.extend(phone);
+    bill.push(match gstin {
+        Some(g) => format!("GSTIN {g}"),
+        None => "Unregistered (B2C)".into(),
+    });
+    y = parties(
+        &mut doc,
+        y,
+        ("Quotation for", bill),
+        (
+            "Terms",
+            vec![
+                "Valid for 7 days".into(),
+                "Prices in Indian Rupees, GST extra as shown".into(),
+                "Stock is reserved when you confirm".into(),
+            ],
         ),
-        "-".repeat(80),
-    ]);
-    for (i, l) in lines.iter().enumerate() {
-        let item: String = l.name.chars().take(ITEM_WIDTH).collect();
-        text.push(format!(
-            "{:>3}  {:<ITEM_WIDTH$} {:>6} {:<5} {:>10} {:>4}% {:>11}",
-            i + 1,
-            item,
-            l.qty,
-            l.unit,
-            rupees(l.unit_price_paise),
-            percent(l.gst_rate_bps),
-            rupees(l.amount_paise)
-        ));
-    }
-    text.push("-".repeat(80));
-    for (label, paise) in [("Subtotal", subtotal), ("GST", tax), ("Total (Rs)", total)] {
-        text.push(format!("{label:>66} {:>13}", rupees(paise)));
-    }
-    text.push(String::new());
-    text.push("Amounts in Indian Rupees. GST is charged per line at the rate shown.".into());
-    Ok(Some(render(&text)))
-}
-
-/// 123456 paise -> "1234.56".
-pub(crate) fn rupees(paise: i64) -> String {
-    format!("{}.{:02}", paise / 100, (paise % 100).abs())
+    );
+    let cols = [
+        col("#", 22.0, true),
+        col("Item", 223.0, false),
+        col("Qty", 45.0, true),
+        col("Unit", 40.0, false),
+        col("Rate", 70.0, true),
+        col("GST", 40.0, true),
+        col("Amount", 75.0, true),
+    ];
+    let rows: Vec<Vec<String>> = lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            vec![
+                (i + 1).to_string(),
+                l.name.clone(),
+                l.qty.to_string(),
+                l.unit.clone(),
+                inr(l.unit_price_paise),
+                format!("{}%", percent(l.gst_rate_bps)),
+                inr(l.amount_paise),
+            ]
+        })
+        .collect();
+    y = table(&mut doc, y, &cols, &rows, 9.0);
+    y = totals(
+        &mut doc,
+        y,
+        &[("Subtotal".into(), subtotal), ("GST".into(), tax), ("Total".into(), total)],
+    );
+    notes(
+        &mut doc,
+        y,
+        "Notes",
+        &[
+            format!("Amount in words: {}", crate::invoice::amount_in_words(total)),
+            "This is a quotation, not a tax invoice. The tax invoice is issued when the order is paid.".into(),
+        ],
+    );
+    Ok(Some(doc.finish(|p, n| format!("Quotation Q-{quote_id:05}  |  Page {p} of {n}"))))
 }
 
 /// 1800 bps -> "18", 25 bps -> "0.25".
@@ -112,71 +126,8 @@ pub(crate) fn percent(bps: i64) -> String {
     }
 }
 
-/// Text in a PDF string literal: escape `\ ( )`; Courier here is ASCII-only, so other
-/// characters become `?`.
-fn pdf_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '\\' | '(' | ')' => {
-                out.push('\\');
-                out.push(c);
-            }
-            ' '..='~' => out.push(c),
-            _ => out.push('?'),
-        }
-    }
-    out
-}
-
-/// Lay `lines` out on A4 pages and serialize a PDF with a correct xref table.
-pub(crate) fn render(lines: &[String]) -> Vec<u8> {
-    let pages: Vec<&[String]> = lines.chunks(LINES_PER_PAGE).collect();
-    // Objects: 1 catalog, 2 pages, 3 font, then (page, content) pairs.
-    let page_ids: Vec<usize> = (0..pages.len()).map(|i| 4 + 2 * i).collect();
-    let mut objects: Vec<String> = vec![
-        "<< /Type /Catalog /Pages 2 0 R >>".into(),
-        format!(
-            "<< /Type /Pages /Kids [{}] /Count {} >>",
-            page_ids.iter().map(|id| format!("{id} 0 R")).collect::<Vec<_>>().join(" "),
-            pages.len()
-        ),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>".into(),
-    ];
-    for (i, page) in pages.iter().enumerate() {
-        let mut stream = String::from("BT /F1 9 Tf 40 800 Td 14 TL\n");
-        for line in *page {
-            stream.push_str(&format!("({}) Tj T*\n", pdf_string(line)));
-        }
-        stream.push_str(&format!("0 -14 Td (Page {} of {}) Tj\nET", i + 1, pages.len()));
-        objects.push(format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] \
-             /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
-            page_ids[i] + 1
-        ));
-        objects.push(format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()));
-    }
-
-    let mut out = b"%PDF-1.4\n".to_vec();
-    let mut offsets = Vec::with_capacity(objects.len());
-    for (i, obj) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        out.extend_from_slice(format!("{} 0 obj\n{obj}\nendobj\n", i + 1).as_bytes());
-    }
-    let xref = out.len();
-    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
-    for off in offsets {
-        out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
-    }
-    out.extend_from_slice(
-        format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1)
-            .as_bytes(),
-    );
-    out
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::quote::{LineInput, create_quote};
     use crate::{connect, seed};
@@ -189,22 +140,28 @@ mod tests {
         pool
     }
 
-    /// Every xref entry must point at the start of its `N 0 obj` line.
-    fn assert_valid_xref(pdf: &[u8]) {
-        let text = String::from_utf8(pdf.to_vec()).unwrap();
-        assert!(text.starts_with("%PDF-1.4\n") && text.ends_with("%%EOF\n"));
+    /// Every xref entry must point at the start of its `N 0 obj` line, and each content
+    /// stream's /Length matches its bytes. Works on bytes: the logo stream is binary.
+    pub(crate) fn assert_valid_pdf(pdf: &[u8]) {
+        assert!(pdf.starts_with(b"%PDF-1.4\n") && pdf.ends_with(b"%%EOF\n"));
+        let text = String::from_utf8_lossy(pdf);
         let start: usize = text.rsplit("startxref\n").next().unwrap().lines().next().unwrap().parse().unwrap();
-        assert!(text[start..].starts_with("xref\n"));
-        let entries: Vec<&str> = text[start..].lines().skip(3).take_while(|l| l.ends_with(" n ")).collect();
+        assert!(pdf[start..].starts_with(b"xref\n"));
+        let xref = String::from_utf8_lossy(&pdf[start..]);
+        let entries: Vec<&str> = xref.lines().skip(3).take_while(|l| l.ends_with(" n ")).collect();
         for (i, e) in entries.iter().enumerate() {
             let off: usize = e[..10].parse().unwrap();
-            assert!(text[off..].starts_with(&format!("{} 0 obj\n", i + 1)), "object {}", i + 1);
+            assert!(pdf[off..].starts_with(format!("{} 0 obj\n", i + 1).as_bytes()), "object {}", i + 1);
         }
-        // Each stream's /Length matches its bytes.
-        for part in text.split("<< /Length ").skip(1) {
-            let (len, rest) = part.split_once(" >>\nstream\n").unwrap();
-            let body = rest.split("\nendstream").next().unwrap();
-            assert_eq!(len.parse::<usize>().unwrap(), body.len());
+        let needle = b"<< /Length ";
+        let mut i = 0;
+        while let Some(pos) = pdf[i..].windows(needle.len()).position(|w| w == needle) {
+            let at = i + pos + needle.len();
+            let end = at + pdf[at..].iter().position(|b| *b == b' ').unwrap();
+            let len: usize = std::str::from_utf8(&pdf[at..end]).unwrap().parse().unwrap();
+            let body = end + " >>\nstream\n".len();
+            assert!(pdf[body + len..].starts_with(b"\nendstream"), "stream length at {at}");
+            i = body + len;
         }
     }
 
@@ -221,17 +178,34 @@ mod tests {
             address: Some("MG Road, Pune".into()),
         };
         let pdf = quote_pdf(&pool, q.id, &shop).await.unwrap().unwrap();
-        assert_valid_xref(&pdf);
+        assert_valid_pdf(&pdf);
         // Kept for a manual look with a PDF reader: pdftotext <tmp>/quotient-sample-quote.pdf -
         std::fs::write(std::env::temp_dir().join("quotient-sample-quote.pdf"), &pdf).unwrap();
-        let text = String::from_utf8(pdf).unwrap();
-        assert!(text.contains("QUOTATION - Shree Hardware \\(Pune\\)"));
-        assert!(text.contains("Ramesh Patil \\(+919820011001\\)"));
-        assert!(text.contains("(MG Road, Pune)") && text.contains("(GSTIN: 27AAPFU0939F1ZV)"));
-        assert!(text.contains("(Customer GSTIN: 29AAGCB7383J1Z4)"));
-        assert!(text.contains("PVC Pipe 1/2 inch, 3 m, white"));
-        assert!(text.contains("3840.00") && text.contains("691.20") && text.contains("4531.20"));
-        assert!(text.contains("/Count 1"));
+        let text = String::from_utf8_lossy(&pdf);
+        for part in [
+            "(QUOTATION)",
+            "(Shree Hardware \\(Pune\\))",
+            "(Ramesh Patil)",
+            "(+919820011001)",
+            "(MG Road, Pune)",
+            "(GSTIN 27AAPFU0939F1ZV)",
+            "(GSTIN 29AAGCB7383J1Z4)",
+            "(PVC Pipe 1/2 inch, 3 m, white)",
+            "(Rs 3,840.00)",
+            "(Rs 691.20)",
+            "(Rs 4,531.20)",
+            "/Count 1",
+        ] {
+            assert!(text.contains(part), "missing {part}");
+        }
+        assert!(!text.contains("/DCTDecode"), "no logo uploaded, no image");
+
+        // With a logo, it is embedded once as a JPEG.
+        crate::logo::set(&pool, &crate::logo::tests::tiny_jpeg()).await.unwrap();
+        let pdf = quote_pdf(&pool, q.id, &shop).await.unwrap().unwrap();
+        assert_valid_pdf(&pdf);
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Subtype /Image /Width 64 /Height 32") && text.contains("/Im1 Do"));
 
         assert!(quote_pdf(&pool, 999, &shop).await.unwrap().is_none());
     }
@@ -245,17 +219,17 @@ mod tests {
         let q = create_quote(&pool, 1, &lines).await.unwrap();
         let shop = Shop { name: "Shop".into(), gstin: None, address: None };
         let pdf = quote_pdf(&pool, q.id, &shop).await.unwrap().unwrap();
-        assert!(!String::from_utf8_lossy(&pdf).contains("GSTIN"));
-        assert_valid_xref(&pdf);
-        let text = String::from_utf8(pdf).unwrap();
-        assert!(text.contains("/Count 2") && text.contains("(Page 2 of 2)"));
+        assert_valid_pdf(&pdf);
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("(GSTIN not registered)") && text.contains("(Unregistered \\(B2C\\))"));
+        let pages: usize = text.split("/Count ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+        assert!(pages >= 2 && text.contains(&format!("Page {pages} of {pages})")));
+        // The table header is repeated on every page the table reaches.
+        assert!(text.matches("(AMOUNT)").count() >= 2);
     }
 
     #[test]
     fn helpers() {
-        assert_eq!(rupees(123456), "1234.56");
-        assert_eq!(rupees(5), "0.05");
         assert_eq!((percent(1800), percent(25), percent(0)), ("18".into(), "0.25".into(), "0".into()));
-        assert_eq!(pdf_string("a(b)\\c ₹"), "a\\(b\\)\\\\c ?");
     }
 }
