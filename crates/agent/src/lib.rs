@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod client;
+pub mod flow;
 pub mod parse;
 #[cfg(test)]
 mod test_util;
@@ -9,5 +10,6 @@ pub mod tools;
 
 pub use agent::{Agent, AgentError, Run, Tool};
 pub use client::{Client, Error};
+pub use flow::{FlowError, Outcome, draft_quote};
 pub use parse::{ParseError, ParsedEnquiry, RequestedItem, parse_enquiry};
 pub use tools::shop_tools;
