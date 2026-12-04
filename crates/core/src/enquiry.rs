@@ -4,6 +4,7 @@ use serde::Serialize;
 use sqlx::sqlite::SqlitePool;
 
 use crate::DbError;
+use crate::audit::{self, Actor};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
 pub struct Enquiry {
@@ -20,12 +21,16 @@ pub async fn create_enquiry(
     customer_id: i64,
     raw_text: &str,
 ) -> Result<i64, DbError> {
+    let mut tx = pool.begin().await?;
     let id = sqlx::query("INSERT INTO enquiries (customer_id, raw_text) VALUES (?, ?)")
         .bind(customer_id)
         .bind(raw_text)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?
         .last_insert_rowid();
+    let details = serde_json::json!({ "enquiry_id": id, "customer_id": customer_id });
+    audit::record(&mut *tx, Actor::Customer, "enquiry.received", &details).await?;
+    tx.commit().await?;
     Ok(id)
 }
 

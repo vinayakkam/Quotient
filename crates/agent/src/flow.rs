@@ -5,6 +5,7 @@
 use quotient_core::{
     SqlitePool,
     approval::{self, ActionType},
+    audit::{self, Actor},
     enquiry, quote,
 };
 use serde_json::{Value, json};
@@ -91,10 +92,14 @@ pub async fn draft_quote(
         Ok(p) => p,
         Err(e) => {
             enquiry::update_enquiry(pool, enquiry_id, "failed", None).await?;
+            let details = json!({ "enquiry_id": enquiry_id, "stage": "parse", "error": e.to_string() });
+            audit::record(pool, Actor::Agent, "enquiry.failed", &details).await?;
             return Err(e.into());
         }
     };
     let parsed_json = json!(parsed).to_string();
+    let details = json!({ "enquiry_id": enquiry_id, "parsed": parsed });
+    audit::record(pool, Actor::Agent, "enquiry.parsed", &details).await?;
 
     if let Some(question) = parsed.clarification.clone() {
         enquiry::update_enquiry(pool, enquiry_id, "clarifying", Some(&parsed_json)).await?;
@@ -112,9 +117,18 @@ pub async fn draft_quote(
         Ok(run) => run,
         Err(e) => {
             enquiry::update_enquiry(pool, enquiry_id, "failed", None).await?;
+            let details = json!({ "enquiry_id": enquiry_id, "stage": "agent", "error": e.to_string() });
+            audit::record(pool, Actor::Agent, "enquiry.failed", &details).await?;
             return Err(e.into());
         }
     };
+    for (name, args, result) in &run.tool_calls {
+        let details = match result {
+            Ok(out) => json!({ "enquiry_id": enquiry_id, "args": args, "result": out }),
+            Err(err) => json!({ "enquiry_id": enquiry_id, "args": args, "error": err }),
+        };
+        audit::record(pool, Actor::Agent, &format!("tool.{name}"), &details).await?;
+    }
 
     let mut quotes: Vec<Value> = run
         .tool_calls
@@ -314,6 +328,23 @@ mod tests {
             .unwrap()
             .to_owned();
         assert!(task.contains(&format!("Enquiry id: {id}")) && task.contains("LED bulb 9W"));
+
+        // Audit trail, oldest first: customer message, parse, each tool call, approval request.
+        let mut log = audit::list(&pool, 50).await.unwrap();
+        log.reverse();
+        let actions: Vec<_> = log.iter().map(|e| (e.actor.as_str(), e.action.as_str())).collect();
+        assert_eq!(
+            actions,
+            [
+                ("customer", "enquiry.received"),
+                ("agent", "enquiry.parsed"),
+                ("agent", "tool.search_products"),
+                ("agent", "tool.create_quote"),
+                ("agent", "approval.requested"),
+            ]
+        );
+        assert_eq!(log[3].details["enquiry_id"], id);
+        assert_eq!(log[3].details["result"]["id"], quote["id"]);
     }
 
     #[tokio::test]
