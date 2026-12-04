@@ -207,8 +207,13 @@ async fn status(
         .map(|b| format!("{}{PATH}", b.trim_end_matches('/')));
     let https = base.as_deref().is_none_or(|b| b.starts_with("https://"));
     let twilio = settings::twilio(&s.db).await?;
-    let account = match (&twilio, q.check) {
-        (Some(t), true) => Some(match account_check(&twilio_base(), t).await {
+    let meta_now = settings::meta(&s.db).await?;
+    let account = match (&meta_now, &twilio, q.check) {
+        (Some(m), _, true) => Some(match crate::meta_whatsapp::phone_check(&crate::meta_whatsapp::graph_base(), m).await {
+            Ok(name) => json!({ "ok": true, "name": format!("Meta, {name}") }),
+            Err(e) => json!({ "ok": false, "error": e }),
+        }),
+        (None, Some(t), true) => Some(match account_check(&twilio_base(), t).await {
             Ok(name) => json!({ "ok": true, "name": name }),
             Err(e) => json!({ "ok": false, "error": e }),
         }),

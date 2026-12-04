@@ -21,6 +21,7 @@
       .logo-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-2); }
       .logo-box { display: grid; place-items: center; width: 132px; height: 64px; border: var(--edge) dashed var(--control); border-radius: var(--radius); background: #fff; color: #5c5c5c; font-size: 12px; overflow: hidden; }
       .logo-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
+      h3.sub { font-size: 15px; margin: var(--space-5) 0 0; padding-top: var(--space-3); border-top: 1px solid var(--border); }
       .section-status { margin: var(--space-2) 0 0 52px !important; }
       .section-status { font-size: 14px; color: var(--muted); }
       .section-status b { color: var(--text); }
@@ -98,9 +99,24 @@
       </section>
 
       <section class="card" aria-labelledby="h-wa">
-        <h2 id="h-wa">WhatsApp (Twilio, optional)</h2>
+        <h2 id="h-wa">WhatsApp (optional)</h2>
         <p class="section-status" id="wa-status" data-status="wa" role="status">checking...</p>
-        <p class="hint">Step-by-step guide: <code>docs/whatsapp.md</code>. Messages are only accepted with a valid Twilio signature.</p>
+        <p class="hint">Use <b>Meta's WhatsApp Cloud API</b> (free test number, two-way chat; guide <code>docs/whatsapp-meta.md</code>) or <b>Twilio</b> (<code>docs/whatsapp.md</code>). When both are filled in, Meta is used. Incoming messages are only accepted with the provider's signature.</p>
+
+        <h3 class="sub">Meta WhatsApp Cloud API</h3>
+        <label for="meta_phone_number_id">Phone number ID <span class="source" data-source="meta_phone_number_id"></span></label>
+        <input id="meta_phone_number_id" name="meta_phone_number_id" type="text" inputmode="numeric" placeholder="1234567890" />
+
+        <label for="meta_access_token">Access token <span class="source" data-source="meta_access_token"></span></label>
+        <input id="meta_access_token" name="meta_access_token" type="password" autocomplete="off" placeholder="EAA..." />
+
+        <label for="meta_app_secret">App secret <span class="source" data-source="meta_app_secret"></span></label>
+        <input id="meta_app_secret" name="meta_app_secret" type="password" autocomplete="off" />
+
+        <label for="meta_verify_token">Verify token (any word you choose, also typed into Meta) <span class="source" data-source="meta_verify_token"></span></label>
+        <input id="meta_verify_token" name="meta_verify_token" type="password" autocomplete="off" placeholder="e.g. quotient-shop-2026" />
+
+        <h3 class="sub">Twilio</h3>
 
         <label for="twilio_account_sid">Account SID <span class="source" data-source="twilio_account_sid"></span></label>
         <input id="twilio_account_sid" name="twilio_account_sid" type="text" placeholder="AC..." />

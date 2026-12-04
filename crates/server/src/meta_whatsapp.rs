@@ -251,6 +251,32 @@ pub async fn deliver(base: &str, meta: &Meta, phone: &str, text: &str) -> Result
     }
 }
 
+/// Ask Meta about the sender's phone number: proves the phone number ID and the access
+/// token. Returns the number as WhatsApp shows it.
+pub async fn phone_check(base: &str, meta: &Meta) -> Result<String, String> {
+    let url = format!(
+        "{base}/{GRAPH_VERSION}/{}?fields=display_phone_number,verified_name",
+        meta.phone_number_id
+    );
+    let res = reqwest::Client::new()
+        .get(url)
+        .bearer_auth(&meta.access_token)
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| format!("cannot reach Meta: {e}"))?;
+    let status = res.status();
+    let body: Value = res.json().await.unwrap_or_default();
+    if status.is_success() {
+        let number = body["display_phone_number"].as_str().unwrap_or("number");
+        let name = body["verified_name"].as_str().unwrap_or("");
+        Ok(format!("{number} {name}").trim().to_owned())
+    } else {
+        let msg = body["error"]["message"].as_str().unwrap_or("request refused");
+        Err(format!("Meta refused the phone number ID or access token: {msg}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,6 +336,26 @@ mod tests {
         assert_eq!(s, StatusCode::UNAUTHORIZED);
         let (s, _) = status(&app, post(None)).await;
         assert_eq!(s, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn phone_check_reports_number_or_refusal() {
+        use axum::{Json, routing::get as route_get};
+        let fake = Router::new()
+            .route(
+                "/v26.0/111",
+                route_get(|| async { Json(json!({ "display_phone_number": "+1 555 0100", "verified_name": "Test Shop" })) }),
+            )
+            .route(
+                "/v26.0/222",
+                route_get(|| async { (StatusCode::UNAUTHORIZED, Json(json!({ "error": { "message": "Invalid OAuth access token" } }))) }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+        let m = |id: &str| Meta { phone_number_id: id.into(), access_token: "t".into(), app_secret: "s".into(), verify_token: "v".into() };
+        assert_eq!(phone_check(&base, &m("111")).await.unwrap(), "+1 555 0100 Test Shop");
+        assert!(phone_check(&base, &m("222")).await.unwrap_err().contains("Invalid OAuth"));
     }
 
     #[test]

@@ -207,7 +207,7 @@ mod tests {
             json!({ "value": "…1234", "source": "settings" })
         );
         assert!(
-            !out.to_string().contains("secret"),
+            !out.to_string().contains("gsk_secret_value"),
             "key must never be returned"
         );
         assert_eq!(out["shop_upi_id"]["value"], "shop@okaxis");
