@@ -13,7 +13,7 @@ type Settings = Record<string, Field>;
 const KEY = "groq_api_key";
 // Secrets are never sent back by the server; their fields stay empty unless replaced.
 const SECRETS = [KEY, "twilio_auth_token"];
-const PLAIN = ["groq_model", "shop_upi_id", "shop_name", "shop_address", "shop_gstin", "twilio_account_sid", "twilio_whatsapp_from", "public_base_url"];
+const PLAIN = ["groq_model", "shop_upi_id", "shop_name", "shop_address", "shop_gstin", "twilio_account_sid", "twilio_whatsapp_from", "public_base_url", "public_app_url"];
 
 fetch("/api/health")
   .then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
@@ -59,6 +59,12 @@ function renderStatus(s: Settings) {
 
 function render(s: Settings) {
   renderStatus(s);
+  const app = s.public_app_url?.value;
+  sectionStatus(
+    "host",
+    app ? `Customer links open ${app}.` : "Customer links use this computer's address until the hosted URL is set.",
+    Boolean(app),
+  );
   for (const [name, field] of Object.entries(s)) {
     const label = form.querySelector<HTMLSpanElement>(`[data-source="${name}"]`);
     if (label) label.textContent = field.source ? `(from ${field.source})` : "(not set)";

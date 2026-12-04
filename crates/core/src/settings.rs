@@ -21,9 +21,11 @@ pub const TWILIO_WHATSAPP_FROM: &str = "twilio_whatsapp_from";
 /// Public https URL of this server (e.g. an ngrok tunnel) that Twilio calls; needed to
 /// check Twilio's request signature.
 pub const PUBLIC_BASE_URL: &str = "public_base_url";
+/// Public address of the web app (the Vercel URL), used in customer chat links.
+pub const PUBLIC_APP_URL: &str = "public_app_url";
 
 /// Every setting the panel edits, with the environment variable it overrides.
-pub const KEYS: [(&str, &str); 10] = [
+pub const KEYS: [(&str, &str); 11] = [
     (GROQ_API_KEY, "GROQ_API_KEY"),
     (GROQ_MODEL, "GROQ_MODEL"),
     (SHOP_UPI_ID, "SHOP_UPI_ID"),
@@ -34,6 +36,7 @@ pub const KEYS: [(&str, &str); 10] = [
     (TWILIO_AUTH_TOKEN, "TWILIO_AUTH_TOKEN"),
     (TWILIO_WHATSAPP_FROM, "TWILIO_WHATSAPP_FROM"),
     (PUBLIC_BASE_URL, "PUBLIC_BASE_URL"),
+    (PUBLIC_APP_URL, "PUBLIC_APP_URL"),
 ];
 
 /// Settings never returned in full by the API (only their last 4 characters).

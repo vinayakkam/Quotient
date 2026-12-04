@@ -188,8 +188,8 @@ document.querySelector("#share")!.addEventListener("click", async () => {
   const id = Number(select.value);
   if (!id) return;
   try {
-    const r = await api<{ path: string }>(`/api/customers/${id}/link`, { method: "POST" });
-    const url = `${location.origin}${r.path}`;
+    const r = await api<{ path: string; url: string | null }>(`/api/customers/${id}/link`, { method: "POST" });
+    const url = r.url ?? `${location.origin}${r.path}`;
     shareOut.hidden = false;
     shareOut.textContent = `Link for this customer (old link stopped working): ${url}`;
     await navigator.clipboard?.writeText(url).then(

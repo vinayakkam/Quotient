@@ -72,6 +72,15 @@
         <p class="hint">Approved quotes get a UPI pay link and QR code for this ID.</p>
       </section>
 
+      <section class="card" aria-labelledby="h-host">
+        <h2 id="h-host">Web app</h2>
+        <p class="section-status" data-status="host">checking...</p>
+
+        <label for="public_app_url">Public web app URL <span class="source" data-source="public_app_url"></span></label>
+        <input id="public_app_url" name="public_app_url" type="url" placeholder="https://your-shop.vercel.app" />
+        <p class="hint">Where the app is hosted (Vercel, see <code>docs/deploy.md</code>). Customer chat links use this address.</p>
+      </section>
+
       <section class="card" aria-labelledby="h-wa">
         <h2 id="h-wa">WhatsApp (Twilio, optional)</h2>
         <p class="section-status" id="wa-status" data-status="wa" role="status">checking...</p>
