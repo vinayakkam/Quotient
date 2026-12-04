@@ -32,9 +32,16 @@ impl ActionType {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "decision", rename_all = "snake_case")]
 pub enum Decision {
-    Approve { note: Option<String> },
-    Edit { payload: Value, note: Option<String> },
-    Reject { reason: String },
+    Approve {
+        note: Option<String>,
+    },
+    Edit {
+        payload: Value,
+        note: Option<String>,
+    },
+    Reject {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -124,11 +131,14 @@ pub async fn list_pending(pool: &SqlitePool) -> Result<Vec<Approval>, DbError> {
 }
 
 pub async fn get_approval(pool: &SqlitePool, id: i64) -> Result<Option<Approval>, DbError> {
-    let row: Option<Row> =
-        sqlx::query_as(concat!("SELECT ", columns!(), " FROM approvals WHERE id = ?"))
-            .bind(id)
-            .fetch_optional(pool)
-            .await?;
+    let row: Option<Row> = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM approvals WHERE id = ?"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
     Ok(row.map(Into::into))
 }
 
@@ -143,7 +153,9 @@ pub async fn decide(
         Decision::Approve { note } => ("approved", None, note),
         Decision::Edit { payload, note } => {
             if !payload.is_object() {
-                return Err(ApprovalError::Invalid("edited payload must be a JSON object"));
+                return Err(ApprovalError::Invalid(
+                    "edited payload must be a JSON object",
+                ));
             }
             ("edited", Some(payload.to_string()), note)
         }
@@ -173,7 +185,10 @@ pub async fn decide(
     match row {
         Some(r) => Ok(r.into()),
         None => match get_approval(pool, id).await? {
-            Some(a) => Err(ApprovalError::AlreadyDecided { id, status: a.status }),
+            Some(a) => Err(ApprovalError::AlreadyDecided {
+                id,
+                status: a.status,
+            }),
             None => Err(ApprovalError::NotFound(id)),
         },
     }
@@ -188,7 +203,9 @@ mod tests {
     async fn db(name: &str) -> SqlitePool {
         let path = std::env::temp_dir().join(format!("quotient-{name}-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        connect(&format!("sqlite://{}", path.display())).await.unwrap()
+        connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap()
     }
 
     #[tokio::test]
@@ -203,28 +220,48 @@ mod tests {
         let c = request_approval(&pool, ActionType::Reminder, &json!({"order_id": 3}))
             .await
             .unwrap();
-        assert_eq!((a.status.as_str(), a.action_type.as_str()), ("pending", "send_quote"));
+        assert_eq!(
+            (a.status.as_str(), a.action_type.as_str()),
+            ("pending", "send_quote")
+        );
         let ids = |v: Vec<Approval>| v.into_iter().map(|a| a.id).collect::<Vec<_>>();
         assert_eq!(ids(list_pending(&pool).await.unwrap()), [a.id, b.id, c.id]);
 
-        let a = decide(&pool, a.id, Decision::Approve { note: None }).await.unwrap();
+        let a = decide(&pool, a.id, Decision::Approve { note: None })
+            .await
+            .unwrap();
         assert_eq!(a.status, "approved");
         assert!(a.decided_at.is_some());
 
         let b = decide(
             &pool,
             b.id,
-            Decision::Edit { payload: json!({"pct": 5}), note: Some("max 5%".into()) },
+            Decision::Edit {
+                payload: json!({"pct": 5}),
+                note: Some("max 5%".into()),
+            },
         )
         .await
         .unwrap();
-        assert_eq!((b.status.as_str(), &b.payload), ("edited", &json!({"pct": 5})));
+        assert_eq!(
+            (b.status.as_str(), &b.payload),
+            ("edited", &json!({"pct": 5}))
+        );
         assert_eq!(b.owner_note.as_deref(), Some("max 5%"));
 
-        let c = decide(&pool, c.id, Decision::Reject { reason: "paid in cash".into() })
-            .await
-            .unwrap();
-        assert_eq!((c.status.as_str(), c.payload), ("rejected", json!({"order_id": 3})));
+        let c = decide(
+            &pool,
+            c.id,
+            Decision::Reject {
+                reason: "paid in cash".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (c.status.as_str(), c.payload),
+            ("rejected", json!({"order_id": 3}))
+        );
 
         assert!(list_pending(&pool).await.unwrap().is_empty());
     }
@@ -236,23 +273,53 @@ mod tests {
             .await
             .unwrap();
 
-        let err = decide(&pool, a.id, Decision::Reject { reason: "  ".into() }).await;
+        let err = decide(
+            &pool,
+            a.id,
+            Decision::Reject {
+                reason: "  ".into(),
+            },
+        )
+        .await;
         assert!(matches!(err, Err(ApprovalError::Invalid(_))));
-        let err = decide(&pool, a.id, Decision::Edit { payload: json!(5), note: None }).await;
+        let err = decide(
+            &pool,
+            a.id,
+            Decision::Edit {
+                payload: json!(5),
+                note: None,
+            },
+        )
+        .await;
         assert!(matches!(err, Err(ApprovalError::Invalid(_))));
         // Invalid input left it pending.
-        assert_eq!(get_approval(&pool, a.id).await.unwrap().unwrap().status, "pending");
+        assert_eq!(
+            get_approval(&pool, a.id).await.unwrap().unwrap().status,
+            "pending"
+        );
 
-        decide(&pool, a.id, Decision::Approve { note: None }).await.unwrap();
-        let err = decide(&pool, a.id, Decision::Reject { reason: "late".into() }).await;
-        assert!(matches!(err, Err(ApprovalError::AlreadyDecided { ref status, .. }) if status == "approved"));
+        decide(&pool, a.id, Decision::Approve { note: None })
+            .await
+            .unwrap();
+        let err = decide(
+            &pool,
+            a.id,
+            Decision::Reject {
+                reason: "late".into(),
+            },
+        )
+        .await;
+        assert!(
+            matches!(err, Err(ApprovalError::AlreadyDecided { ref status, .. }) if status == "approved")
+        );
         let err = decide(&pool, 999, Decision::Approve { note: None }).await;
         assert!(matches!(err, Err(ApprovalError::NotFound(999))));
     }
 
     #[test]
     fn decision_json_shape() {
-        let d: Decision = serde_json::from_value(json!({"decision": "reject", "reason": "x"})).unwrap();
+        let d: Decision =
+            serde_json::from_value(json!({"decision": "reject", "reason": "x"})).unwrap();
         assert_eq!(d, Decision::Reject { reason: "x".into() });
         let d: Decision = serde_json::from_value(json!({"decision": "approve"})).unwrap();
         assert_eq!(d, Decision::Approve { note: None });

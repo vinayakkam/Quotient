@@ -1,7 +1,12 @@
-//! Enquiry to draft quote: parse the message, then let the agent pick products and quote.
-//! Shared by the CLI (P1/T6) and, later, the chat channel and approval flow.
+//! Enquiry to draft quote: parse the message, let the agent pick products and quote, then
+//! pause for the owner (`approvals` queue) and resume on the decision.
+//! Shared by the CLI and, later, the chat channel.
 
-use quotient_core::{SqlitePool, enquiry};
+use quotient_core::{
+    SqlitePool,
+    approval::{self, ActionType},
+    enquiry, quote,
+};
 use serde_json::{Value, json};
 
 use crate::{Agent, AgentError, Client, ParseError, parse_enquiry, shop_tools};
@@ -23,6 +28,12 @@ pub enum FlowError {
     Parse(#[from] ParseError),
     #[error(transparent)]
     Agent(#[from] AgentError),
+    #[error("approval {0} not found")]
+    UnknownApproval(i64),
+    #[error("approval {0} is still pending")]
+    StillPending(i64),
+    #[error("approval {0} is not a quote approval")]
+    NotQuoteApproval(i64),
     #[error("database error: {0}")]
     Db(#[from] quotient_core::DbError),
 }
@@ -31,15 +42,42 @@ pub enum FlowError {
 pub enum Outcome {
     /// Message too vague to quote; send this question to the customer.
     Clarify { question: String },
-    /// A draft quote was stored; `quote` is `quotient_core::quote::Quote` as JSON and
-    /// `summary` is the agent's note for the owner.
-    Quoted { quote: Value, summary: String },
+    /// A draft quote was stored and is waiting in the approval queue. `quote` is
+    /// `quotient_core::quote::Quote` as JSON; `summary` is the agent's note for the owner.
+    Quoted {
+        quote: Value,
+        summary: String,
+        approval_id: i64,
+    },
     /// The agent finished without creating a quote (nothing matched the catalog).
     NoQuote { summary: String },
 }
 
-/// Parse the enquiry, store the parse, and run the agent to draft a quote.
-/// Enquiry status ends as `clarifying`, `quoted` or `failed`.
+/// What happens after the owner decided on a quote approval.
+#[derive(Debug, PartialEq)]
+pub enum Resumed {
+    /// Approved: send `customer_message` (with the quote) to the customer.
+    Send {
+        enquiry_id: i64,
+        quote_id: i64,
+        customer_message: String,
+    },
+    /// Owner edited the quote; `payload` holds the edit to re-plan from (P1/T8).
+    Edited {
+        enquiry_id: i64,
+        quote_id: i64,
+        payload: Value,
+    },
+    /// Rejected: nothing goes to the customer; the enquiry is closed.
+    Rejected {
+        enquiry_id: i64,
+        quote_id: i64,
+        reason: String,
+    },
+}
+
+/// Parse the enquiry, store the parse, run the agent to draft a quote, and file it for
+/// owner approval. Enquiry status ends as `clarifying`, `quoted` or `failed`.
 pub async fn draft_quote(
     client: &Client,
     pool: &SqlitePool,
@@ -78,18 +116,41 @@ pub async fn draft_quote(
         }
     };
 
-    let quote = run
+    let mut quotes: Vec<Value> = run
         .tool_calls
         .iter()
-        .rev()
         .filter(|(name, _, _)| name == "create_quote")
-        .find_map(|(_, _, result)| result.as_ref().ok().cloned());
-    Ok(match quote {
-        Some(quote) => {
+        .filter_map(|(_, _, result)| result.as_ref().ok().cloned())
+        .collect();
+    let latest = quotes.pop();
+    // Only the agent's last quote goes to the owner; earlier attempts are superseded.
+    for old in &quotes {
+        if let Some(id) = old["id"].as_i64() {
+            quote::set_quote_status(pool, id, "superseded").await?;
+        }
+    }
+    Ok(match latest {
+        Some(mut quote) => {
+            let quote_id = quote["id"].as_i64().unwrap_or_default();
+            quote["status"] = json!("pending_approval");
+            let request = approval::request_approval(
+                pool,
+                ActionType::SendQuote,
+                &json!({
+                    "enquiry_id": enquiry_id,
+                    "quote_id": quote_id,
+                    "quote": quote,
+                    "summary": run.reply,
+                    "customer_message": quote_message(&quote),
+                }),
+            )
+            .await?;
+            quote::set_quote_status(pool, quote_id, "pending_approval").await?;
             enquiry::update_enquiry(pool, enquiry_id, "quoted", None).await?;
             Outcome::Quoted {
                 quote,
                 summary: run.reply,
+                approval_id: request.id,
             }
         }
         None => {
@@ -97,6 +158,78 @@ pub async fn draft_quote(
             Outcome::NoQuote { summary: run.reply }
         }
     })
+}
+
+/// Continue after the owner decided on a `send_quote` approval.
+pub async fn resume(pool: &SqlitePool, approval_id: i64) -> Result<Resumed, FlowError> {
+    let a = approval::get_approval(pool, approval_id)
+        .await?
+        .ok_or(FlowError::UnknownApproval(approval_id))?;
+    if a.action_type != "send_quote" {
+        return Err(FlowError::NotQuoteApproval(approval_id));
+    }
+    let ids = (
+        a.payload["enquiry_id"].as_i64(),
+        a.payload["quote_id"].as_i64(),
+    );
+    let (Some(enquiry_id), Some(quote_id)) = ids else {
+        return Err(FlowError::NotQuoteApproval(approval_id));
+    };
+    Ok(match a.status.as_str() {
+        "approved" => {
+            quote::set_quote_status(pool, quote_id, "approved").await?;
+            let customer_message = a.payload["customer_message"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| quote_message(&a.payload["quote"]));
+            Resumed::Send {
+                enquiry_id,
+                quote_id,
+                customer_message,
+            }
+        }
+        "edited" => Resumed::Edited {
+            enquiry_id,
+            quote_id,
+            payload: a.payload,
+        },
+        "rejected" => {
+            quote::set_quote_status(pool, quote_id, "rejected").await?;
+            enquiry::update_enquiry(pool, enquiry_id, "closed", None).await?;
+            Resumed::Rejected {
+                enquiry_id,
+                quote_id,
+                reason: a.owner_note.unwrap_or_default(),
+            }
+        }
+        _ => return Err(FlowError::StillPending(approval_id)),
+    })
+}
+
+fn rupees(paise: &Value) -> String {
+    let p = paise.as_i64().unwrap_or(0);
+    format!("Rs {}.{:02}", p / 100, p % 100)
+}
+
+/// Customer-facing quote text, built from stored numbers only (no model output).
+pub fn quote_message(quote: &Value) -> String {
+    let mut text = format!("Quotation #{}\n", quote["id"]);
+    for l in quote["lines"].as_array().into_iter().flatten() {
+        text += &format!(
+            "- {} x {} {}: {}\n",
+            l["qty"],
+            l["name"].as_str().unwrap_or(""),
+            l["unit"].as_str().unwrap_or(""),
+            rupees(&l["amount_paise"])
+        );
+    }
+    text += &format!(
+        "Subtotal {}, GST {}, Total {}.\nReply YES to confirm the order.",
+        rupees(&quote["subtotal_paise"]),
+        rupees(&quote["tax_paise"]),
+        rupees(&quote["total_paise"])
+    );
+    text
 }
 
 #[cfg(test)]
@@ -149,11 +282,31 @@ mod tests {
         .await;
 
         let out = draft_quote(&client, &pool, id).await.unwrap();
-        let Outcome::Quoted { quote, summary } = out else {
+        let Outcome::Quoted {
+            quote,
+            summary,
+            approval_id,
+        } = out
+        else {
             panic!("{out:?}")
         };
         assert_eq!(quote["lines"][0]["product_id"], 18);
-        assert_eq!(quote["status"], "draft");
+        assert_eq!(quote["status"], "pending_approval");
+        let a = approval::get_approval(&pool, approval_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (a.status.as_str(), a.action_type.as_str()),
+            ("pending", "send_quote")
+        );
+        assert_eq!(a.payload["enquiry_id"], id);
+        assert!(
+            a.payload["customer_message"]
+                .as_str()
+                .unwrap()
+                .contains("LED Bulb 9W")
+        );
         assert_eq!(summary, "Quoted 10 x LED Bulb 9W.");
         assert_eq!(status(&pool, id).await, "quoted");
         let task = seen.lock().unwrap()[1]["messages"][1]["content"]
@@ -191,5 +344,143 @@ mod tests {
             draft_quote(&client, &pool, 999).await,
             Err(FlowError::UnknownEnquiry(999))
         ));
+    }
+
+    /// Quote enquiry 1 directly (no model) and file it for approval, as draft_quote does.
+    async fn pending_quote(pool: &SqlitePool) -> (i64, i64) {
+        let q = quote::create_quote(
+            pool,
+            1,
+            &[quote::LineInput {
+                product_id: 1,
+                qty: 2,
+                unit_price_paise: None,
+            }],
+        )
+        .await
+        .unwrap();
+        let q = json!(q);
+        let a = approval::request_approval(
+            pool,
+            ActionType::SendQuote,
+            &json!({ "enquiry_id": 1, "quote_id": q["id"], "quote": q, "customer_message": quote_message(&q) }),
+        )
+        .await
+        .unwrap();
+        (q["id"].as_i64().unwrap(), a.id)
+    }
+
+    async fn quote_status(pool: &SqlitePool, id: i64) -> String {
+        let (s,): (String,) = sqlx::query_as("SELECT status FROM quotes WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        s
+    }
+
+    #[tokio::test]
+    async fn resume_follows_each_owner_decision() {
+        use approval::{Decision, decide};
+        let pool = seeded("resume").await;
+
+        let (q, a) = pending_quote(&pool).await;
+        assert!(matches!(
+            resume(&pool, a).await,
+            Err(FlowError::StillPending(_))
+        ));
+        decide(&pool, a, Decision::Approve { note: None })
+            .await
+            .unwrap();
+        let Resumed::Send {
+            quote_id,
+            customer_message,
+            ..
+        } = resume(&pool, a).await.unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(quote_id, q);
+        assert!(
+            customer_message.contains("PVC Pipe 1/2 inch")
+                && customer_message.contains("Rs 424.80")
+        );
+        assert_eq!(quote_status(&pool, q).await, "approved");
+
+        let (q, a) = pending_quote(&pool).await;
+        decide(
+            &pool,
+            a,
+            Decision::Reject {
+                reason: "customer owes money".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            resume(&pool, a).await.unwrap(),
+            Resumed::Rejected {
+                enquiry_id: 1,
+                quote_id: q,
+                reason: "customer owes money".into()
+            }
+        );
+        assert_eq!(quote_status(&pool, q).await, "rejected");
+        assert_eq!(status(&pool, 1).await, "closed");
+
+        let (q, a) = pending_quote(&pool).await;
+        let edit = json!({ "enquiry_id": 1, "quote_id": q, "lines": [{ "product_id": 1, "qty": 2, "unit_price_paise": 17000 }] });
+        decide(
+            &pool,
+            a,
+            Decision::Edit {
+                payload: edit.clone(),
+                note: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            resume(&pool, a).await.unwrap(),
+            Resumed::Edited {
+                enquiry_id: 1,
+                quote_id: q,
+                payload: edit
+            }
+        );
+
+        assert!(matches!(
+            resume(&pool, 999).await,
+            Err(FlowError::UnknownApproval(999))
+        ));
+        let other = approval::request_approval(&pool, ActionType::Reminder, &json!({}))
+            .await
+            .unwrap();
+        assert!(matches!(
+            resume(&pool, other.id).await,
+            Err(FlowError::NotQuoteApproval(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn agent_retries_leave_only_the_last_quote_for_approval() {
+        let pool = seeded("supersede").await;
+        let parsed = r#"{"items":[{"description":"LED bulb 9W","quantity":10,"unit":"pcs"}],"notes":null,"clarification":null}"#;
+        let quote = |id| {
+            call(
+                id,
+                "create_quote",
+                json!({ "enquiry_id": 5, "lines": [{ "product_id": 18, "qty": 10 }] }),
+            )
+        };
+        let (_, client) =
+            mock_chat(vec![answer(parsed), quote("a"), quote("b"), answer("done")]).await;
+        let Outcome::Quoted { quote, .. } = draft_quote(&client, &pool, 5).await.unwrap() else {
+            panic!()
+        };
+        let last = quote["id"].as_i64().unwrap();
+        assert_eq!(quote_status(&pool, last).await, "pending_approval");
+        assert_eq!(quote_status(&pool, last - 1).await, "superseded");
+        assert_eq!(approval::list_pending(&pool).await.unwrap().len(), 1);
     }
 }

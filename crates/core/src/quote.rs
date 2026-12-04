@@ -157,6 +157,17 @@ pub async fn create_quote(
     })
 }
 
+/// Move a quote to `status` (a schema CHECK value: draft, pending_approval, approved, sent,
+/// rejected, superseded). Returns false if the quote does not exist.
+pub async fn set_quote_status(pool: &SqlitePool, id: i64, status: &str) -> Result<bool, DbError> {
+    let done = sqlx::query("UPDATE quotes SET status = ? WHERE id = ?")
+        .bind(status)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,5 +291,27 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, 0);
+    }
+
+    #[tokio::test]
+    async fn set_quote_status_updates_and_validates() {
+        let pool = seeded("quote-status").await;
+        let q = create_quote(&pool, 1, &[line(1, 1)]).await.unwrap();
+        assert!(
+            set_quote_status(&pool, q.id, "pending_approval")
+                .await
+                .unwrap()
+        );
+        let (status,): (String,) = sqlx::query_as("SELECT status FROM quotes WHERE id = ?")
+            .bind(q.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(status, "pending_approval");
+        assert!(!set_quote_status(&pool, 9999, "approved").await.unwrap());
+        assert!(
+            set_quote_status(&pool, q.id, "bogus").await.is_err(),
+            "CHECK constraint"
+        );
     }
 }
