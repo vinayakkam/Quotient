@@ -11,7 +11,10 @@ mod test_util;
 pub mod tools;
 
 pub use agent::{Agent, AgentError, Run, Tool};
-pub use channel::{ChannelError, ChatReply, ChatState, deliver_quote, handle_message, on_decision};
+pub use channel::{
+    ChannelError, ChatReply, ChatState, deliver_quote, handle_message, on_decision,
+    resolve_customer,
+};
 pub use client::{Client, Error};
 pub use config::llm_client;
 pub use flow::{FlowError, Outcome, Resumed, draft_quote, resume};
