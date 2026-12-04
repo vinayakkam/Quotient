@@ -314,4 +314,6 @@ for (const tab of tabs) {
 
 buildAddForm();
 buildGstForm();
+// `?q=` from the global search opens the catalog already filtered to that product.
+search.value = new URLSearchParams(location.search).get("q") ?? "";
 loadCategories().then(load).catch((e) => fail((e as Error).message));

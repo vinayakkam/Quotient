@@ -37,7 +37,19 @@ body.has-shell { max-width: none; padding: 0; }
 .search:focus-within { border-color: var(--text); }
 .search input { border: 0; flex: 1; min-width: 0; width: auto; margin: 0; padding-left: 0; background: transparent; outline: none; }
 /* Pages style bare `label` and `input`; the shell's search must not pick that up. */
-.topbar .search { margin: 0; font-weight: 400; }
+.topbar .search { margin: 0; font-weight: 400; position: relative; }
+
+/* Global search results (search.ts): a panel under the box, grouped by kind. */
+.search-results { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 40; max-height: min(70vh, 480px); overflow-y: auto; background: var(--bg); color: var(--text); border: var(--edge) solid var(--text); border-radius: var(--radius); box-shadow: 3px 3px 0 var(--shadow); padding: var(--space-1) 0; }
+.search-results[hidden] { display: none; }
+.search-group + .search-group { border-top: 1px solid var(--border); }
+.search-group-label { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding: var(--space-2) var(--space-3) var(--space-1); }
+.search-hit { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); text-decoration: none; color: var(--text); }
+.search-hit:hover, .search-hit[aria-selected="true"] { background: var(--surface); }
+.search-hit[aria-selected="true"] { box-shadow: inset 3px 0 0 var(--text); }
+.search-hit-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-hit-sub { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-empty { margin: 0; padding: var(--space-3); color: var(--muted); }
 
 .icon-button {
   position: relative;
