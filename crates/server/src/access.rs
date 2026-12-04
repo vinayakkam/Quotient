@@ -3,6 +3,11 @@
 //! proxies connect from 127.0.0.1 too, so the peer address alone would let anyone on
 //! the internet past a "local only" check.
 
+// Since multi-shop accounts (P1/T38) the server uses login sessions (tenants.rs); the
+// this-machine-or-owner-token guard and the Host check below remain for the single-shop
+// router that the API tests use.
+#![allow(dead_code)]
+
 use std::net::SocketAddr;
 
 use axum::{
@@ -310,3 +315,28 @@ mod tests {
         assert!(is_direct_local(Some(local), &headers(&[("host", "localhost:5173")])));
     }
 }
+
+/// Set by the tenant layer (tenants.rs) on requests from a signed-in shop owner: the shop
+/// routers then skip their own this-machine-only checks.
+#[derive(Clone, Copy, Debug)]
+pub struct Authenticated;
+
+/// The shop a request belongs to, set by the tenant layer. Public links and webhook URLs
+/// carry it (`s{id}-<token>`, `/api/s/{id}/...`) so they reach the right shop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShopTag(pub i64);
+
+impl ShopTag {
+    /// Customer link token as the public sees it: `s3-<hex>`.
+    pub fn link_token(self, token: &str) -> String {
+        format!("s{}-{token}", self.0)
+    }
+    /// Public prefix of this shop's webhook routes.
+    pub fn api_prefix(self) -> String {
+        format!("/api/s/{}", self.0)
+    }
+}
+
+/// The path the caller really used, when the tenant layer rewrote it (Twilio signs it).
+#[derive(Clone, Debug)]
+pub struct PublicPath(pub String);

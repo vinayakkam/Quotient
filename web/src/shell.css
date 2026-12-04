@@ -168,3 +168,9 @@ body.has-shell { max-width: none; padding: 0; }
 @media (max-width: 420px) {
   .search { padding: 0 var(--space-2); }
 }
+
+/* Signed-in shop and sign out, at the bottom of the sidebar. */
+.sidebar .account { margin-top: auto; display: flex; flex-direction: column; gap: 2px; padding: var(--space-3) var(--space-2) 0; border-top: 1px solid var(--border); }
+.sidebar .account strong { font-family: var(--display); font-size: 15px; overflow-wrap: anywhere; }
+.sidebar .account .meta { overflow-wrap: anywhere; }
+.sidebar .account button { margin-top: var(--space-2); align-self: flex-start; padding: 6px 10px; min-height: 34px; }

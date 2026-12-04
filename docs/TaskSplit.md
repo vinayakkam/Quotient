@@ -50,6 +50,9 @@ Rules:
 | P1/T35 | UI polish 2: settings section icons and status badges, customer avatar, owner sign-in dialog instead of the browser prompt | `p1/t35-ui-polish-2` | P1/T34 |
 | P1/T36 | WhatsApp through Meta's Cloud API as an alternative to Twilio (webhook with signature check, replies, settings) | `p1/t36-meta-whatsapp` | P1/T20 |
 | P1/T37 | Quote and tax invoice redesign: shop logo upload, Helvetica layout with header, party boxes, ruled tables, totals band | `p1/t37-pdf-design-logo` | P2/T28 |
+| P1/T38 | Many shops: sign-up and login (email, password), one database per shop, sessions, per-shop links and webhooks, logo at sign-up | `p1/t38-multi-shop` | P1/T37 |
+| P1/T39 | Hosted database: move shop and accounts databases to Turso (libSQL) so the server needs no local disk | `p1/t39-turso` | P1/T38 |
+| P1/T40 | Backend on Vercel: Rust API as a Vercel Function, follow-ups by Vercel Cron, one deploy for web and API | `p1/t40-vercel-backend` | P1/T39 |
 
 ## P2 — Kashish R Shetty
 

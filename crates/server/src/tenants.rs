@@ -1,0 +1,466 @@
+//! Many shops on one server (P1/T38).
+//!
+//! Every shop keeps its own database with the normal schema; an accounts database holds
+//! shops, owners and sessions (quotient_core::accounts). This layer sits in front of the
+//! normal API: it works out which shop a request belongs to, then hands the request to
+//! that shop's router (built once per shop and cached). Business handlers are unchanged.
+//!
+//! POST /api/auth/signup  {shop_name, email, password, demo?}  new shop + owner, logged in
+//! POST /api/auth/login   {email, password}
+//! POST /api/auth/logout
+//! GET  /api/auth/me      {user_id, email, shop_id, shop_name}
+//!
+//! How a request finds its shop:
+//! - /api/c/s{id}-{token}/...       customer chat links (no login; the token is checked)
+//! - /api/s/{id}/whatsapp/...        WhatsApp webhooks (each checks its provider's signature)
+//! - every other /api/... route      the signed-in owner's shop (session cookie)
+
+use std::{collections::HashMap, net::SocketAddr, sync::Arc};
+
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{ConnectInfo, Request, State, rejection::JsonRejection},
+    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use quotient_agent::Client;
+use quotient_core::{
+    SqlitePool,
+    accounts::{self, AccountError},
+};
+use serde::Deserialize;
+use serde_json::json;
+use tokio::sync::RwLock;
+use tower::ServiceExt;
+
+use crate::ApiError;
+use crate::access::{Authenticated, PublicPath, ShopTag, is_direct_local};
+use crate::limit::RateLimit;
+
+pub const COOKIE: &str = "quotient_session";
+
+#[derive(Clone)]
+pub struct Tenants {
+    pub accounts: SqlitePool,
+    /// Database URL for a new shop; `{id}` becomes the shop id.
+    shop_db_template: String,
+    llm: Option<Client>,
+    shops: Arc<RwLock<HashMap<i64, (SqlitePool, Router)>>>,
+    login_limit: Arc<RateLimit>,
+}
+
+impl From<AccountError> for ApiError {
+    fn from(e: AccountError) -> Self {
+        let code = match &e {
+            AccountError::BadEmail | AccountError::WeakPassword | AccountError::NoShopName => StatusCode::BAD_REQUEST,
+            AccountError::EmailTaken => StatusCode::CONFLICT,
+            AccountError::BadLogin => StatusCode::UNAUTHORIZED,
+            AccountError::Hash => StatusCode::INTERNAL_SERVER_ERROR,
+            AccountError::Db(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        match e {
+            AccountError::Db(db) => db.into(),
+            other => ApiError(code, other.to_string()),
+        }
+    }
+}
+
+impl Tenants {
+    /// `legacy_db_url`: a shop database from before accounts. It is registered as the first
+    /// shop (without an owner) so the first owner who signs up on this machine keeps its data.
+    pub async fn new(
+        accounts: SqlitePool,
+        shop_db_template: String,
+        legacy_db_url: Option<&str>,
+        llm: Option<Client>,
+    ) -> Result<Self, ApiError> {
+        if let Some(url) = legacy_db_url
+            && accounts::shops(&accounts).await?.is_empty()
+        {
+            let db = quotient_core::connect(url).await?;
+            let name = quotient_core::settings::shop(&db).await?.name;
+            accounts::add_shop(&accounts, &name, url).await?;
+            tracing::info!("registered the existing database {url} as shop 1, waiting for its owner to sign up");
+        }
+        Ok(Tenants {
+            accounts,
+            shop_db_template,
+            llm,
+            shops: Arc::default(),
+            login_limit: Arc::new(RateLimit::new(10)),
+        })
+    }
+
+    /// The shop's database and router, opened on first use.
+    pub async fn shop(&self, id: i64) -> Result<(SqlitePool, Router), ApiError> {
+        if let Some(hit) = self.shops.read().await.get(&id) {
+            return Ok(hit.clone());
+        }
+        let shop = accounts::shop(&self.accounts, id)
+            .await?
+            .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "shop not found".into()))?;
+        let db = quotient_core::connect(&shop.db_url).await?;
+        let router = crate::shop_router(db.clone(), self.llm.clone());
+        let mut shops = self.shops.write().await;
+        let entry = shops.entry(id).or_insert((db, router));
+        Ok(entry.clone())
+    }
+
+    /// Every shop's database, for background work (follow-up reminders).
+    pub async fn all_dbs(&self) -> Vec<SqlitePool> {
+        let mut out = Vec::new();
+        for s in accounts::shops(&self.accounts).await.unwrap_or_default() {
+            match self.shop(s.id).await {
+                Ok((db, _)) => out.push(db),
+                Err(e) => tracing::warn!("shop {}: {}", s.id, e.1),
+            }
+        }
+        out
+    }
+}
+
+pub fn app(t: Tenants) -> Router {
+    Router::new()
+        .route("/api/health", get(|| async { "ok" }))
+        .route("/api/auth/signup", post(signup))
+        .route("/api/auth/login", post(login))
+        .route("/api/auth/logout", post(logout))
+        .route("/api/auth/me", get(me))
+        .fallback(dispatch)
+        .with_state(t)
+}
+
+fn cookie_value(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|kv| kv.trim().strip_prefix(&format!("{COOKIE}=")).map(str::to_owned))
+}
+
+/// HttpOnly, SameSite=Lax (no cross-site POSTs carry it), Secure over HTTPS.
+fn session_cookie(headers: &HeaderMap, token: &str, max_age: i64) -> HeaderValue {
+    let https = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()) == Some("https");
+    let secure = if https { "; Secure" } else { "" };
+    HeaderValue::from_str(&format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"))
+        .expect("cookie is ASCII")
+}
+
+fn json_error(code: StatusCode, msg: &str) -> Response {
+    (code, Json(json!({ "error": msg }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct Signup {
+    shop_name: String,
+    email: String,
+    password: String,
+    /// Start with the demo catalogue and customers.
+    #[serde(default)]
+    demo: bool,
+}
+
+async fn signup(
+    State(t): State<Tenants>,
+    peer: Result<ConnectInfo<SocketAddr>, axum::extract::rejection::ExtensionRejection>,
+    headers: HeaderMap,
+    body: Result<Json<Signup>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(b) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
+    if !t.login_limit.allow("signup") {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many sign-ups; wait a minute".into()));
+    }
+    // The shop database from before accounts goes to the first owner who signs up on the
+    // machine running the server; everyone else gets a new, empty shop.
+    let local = is_direct_local(peer.ok().map(|ConnectInfo(p)| p), &headers);
+    let claim = if local { accounts::unclaimed_shop(&t.accounts).await? } else { None };
+    let shop = match claim {
+        Some(s) => {
+            accounts::rename_shop(&t.accounts, s.id, &b.shop_name).await?;
+            s
+        }
+        None => {
+            let shop = accounts::add_shop(&t.accounts, &b.shop_name, &t.shop_db_template).await?;
+            if let Some(dir) = shop.db_url.strip_prefix("sqlite://").and_then(|p| std::path::Path::new(p).parent()) {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let db = quotient_core::connect(&shop.db_url).await?;
+            if b.demo {
+                quotient_core::seed(&db).await?;
+            }
+            quotient_core::settings::set_setting(&db, quotient_core::settings::SHOP_NAME, Some(&b.shop_name)).await?;
+            shop
+        }
+    };
+    let user = accounts::add_owner(&t.accounts, shop.id, &b.email, &b.password).await?;
+    let token = accounts::new_session(&t.accounts, user).await?;
+    let me = accounts::session(&t.accounts, &token).await?;
+    let mut res = (StatusCode::CREATED, Json(json!(me))).into_response();
+    res.headers_mut().insert(header::SET_COOKIE, session_cookie(&headers, &token, accounts::SESSION_DAYS * 86_400));
+    Ok(res)
+}
+
+#[derive(Deserialize)]
+struct Login {
+    email: String,
+    password: String,
+}
+
+async fn login(
+    State(t): State<Tenants>,
+    headers: HeaderMap,
+    body: Result<Json<Login>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(b) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
+    // Per email, so guessing one owner's password is slow without locking others out.
+    if !t.login_limit.allow(&format!("login:{}", b.email.trim().to_ascii_lowercase())) {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many attempts; wait a minute".into()));
+    }
+    let user = accounts::verify_login(&t.accounts, &b.email, &b.password).await?;
+    let token = accounts::new_session(&t.accounts, user).await?;
+    let me = accounts::session(&t.accounts, &token).await?;
+    let mut res = Json(json!(me)).into_response();
+    res.headers_mut().insert(header::SET_COOKIE, session_cookie(&headers, &token, accounts::SESSION_DAYS * 86_400));
+    Ok(res)
+}
+
+async fn logout(State(t): State<Tenants>, headers: HeaderMap) -> Result<Response, ApiError> {
+    if let Some(token) = cookie_value(&headers) {
+        accounts::end_session(&t.accounts, &token).await?;
+    }
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    res.headers_mut().insert(header::SET_COOKIE, session_cookie(&headers, "", 0));
+    Ok(res)
+}
+
+async fn me(State(t): State<Tenants>, headers: HeaderMap) -> Result<Response, ApiError> {
+    match signed_in(&t, &headers).await? {
+        Some(me) => Ok(Json(json!(me)).into_response()),
+        None => Ok(json_error(StatusCode::UNAUTHORIZED, "login required")),
+    }
+}
+
+async fn signed_in(t: &Tenants, headers: &HeaderMap) -> Result<Option<accounts::Me>, ApiError> {
+    match cookie_value(headers) {
+        Some(token) => Ok(accounts::session(&t.accounts, &token).await?),
+        None => Ok(None),
+    }
+}
+
+/// `/api/c/s3-abc.../rest` -> (3, "/api/c/abc.../rest").
+fn customer_route(path: &str) -> Option<(i64, String)> {
+    let rest = path.strip_prefix("/api/c/s")?;
+    let (id, after) = rest.split_once('-')?;
+    let id: i64 = id.parse().ok()?;
+    Some((id, format!("/api/c/{after}")))
+}
+
+/// `/api/s/3/whatsapp/meta` -> (3, "/api/whatsapp/meta"). Only the webhook routes.
+fn webhook_route(path: &str) -> Option<(i64, String)> {
+    let rest = path.strip_prefix("/api/s/")?;
+    let (id, after) = rest.split_once('/')?;
+    let id: i64 = id.parse().ok()?;
+    let inner = format!("/{after}");
+    matches!(inner.as_str(), "/whatsapp/webhook" | "/whatsapp/meta").then(|| (id, format!("/api{inner}")))
+}
+
+fn with_path(uri: &Uri, path: &str) -> Uri {
+    let pq = match uri.query() {
+        Some(q) => format!("{path}?{q}"),
+        None => path.to_owned(),
+    };
+    pq.parse().expect("path from a valid URI")
+}
+
+async fn dispatch(State(t): State<Tenants>, mut req: Request) -> Response {
+    let path = req.uri().path().to_owned();
+    if !path.starts_with("/api/") {
+        return json_error(StatusCode::NOT_FOUND, "not found");
+    }
+    let shop_id = if let Some((id, inner)) = customer_route(&path) {
+        *req.uri_mut() = with_path(req.uri(), &inner);
+        id
+    } else if let Some((id, inner)) = webhook_route(&path) {
+        req.extensions_mut().insert(PublicPath(path.clone()));
+        *req.uri_mut() = with_path(req.uri(), &inner);
+        id
+    } else if path.starts_with("/api/c/") || path.starts_with("/api/whatsapp/") {
+        // Old single-shop links and webhook URLs: say clearly they are not valid here.
+        return json_error(StatusCode::NOT_FOUND, "link not found or turned off");
+    } else {
+        match signed_in(&t, req.headers()).await {
+            Ok(Some(me)) => {
+                req.extensions_mut().insert(Authenticated);
+                me.shop_id
+            }
+            Ok(None) => return json_error(StatusCode::UNAUTHORIZED, "login required"),
+            Err(e) => return e.into_response(),
+        }
+    };
+    req.extensions_mut().insert(ShopTag(shop_id));
+    let router = match t.shop(shop_id).await {
+        Ok((_, r)) => r,
+        // Same answer as a wrong token: a public link must not reveal which shops exist.
+        Err(_) => return json_error(StatusCode::NOT_FOUND, "link not found or turned off"),
+    };
+    match router.oneshot(req.map(Body::new)).await {
+        Ok(res) => res,
+        Err(never) => match never {},
+    }
+}
+
+/// Follow-up reminders for every shop, on one timer.
+pub async fn run_scheduler(t: Tenants, config: crate::scheduler::Config) {
+    tracing::info!("multi-shop follow-up scheduler: every {:?}", config.tick);
+    loop {
+        for db in t.all_dbs().await {
+            if let Err(e) = crate::scheduler::run_once(&db, config.delay_minutes).await {
+                tracing::warn!("follow-up pass failed: {e}");
+            }
+        }
+        tokio::time::sleep(config.tick).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+    use axum::extract::connect_info::MockConnectInfo;
+    use serde_json::Value;
+
+    struct Setup {
+        app: Router,
+        dir: std::path::PathBuf,
+    }
+
+    async fn setup(name: &str, legacy: bool) -> Setup {
+        let dir = std::env::temp_dir().join(format!("quotient-tenants-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let accounts = accounts::connect(&format!("sqlite://{}/accounts.db", dir.display())).await.unwrap();
+        let legacy_url = format!("sqlite://{}/legacy.db", dir.display());
+        if legacy {
+            let db = quotient_core::connect(&legacy_url).await.unwrap();
+            quotient_core::seed(&db).await.unwrap();
+        }
+        let t = Tenants::new(
+            accounts,
+            format!("sqlite://{}/shop-{{id}}.db", dir.display()),
+            legacy.then_some(legacy_url.as_str()),
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.1));
+        Setup { app: app(t), dir }
+    }
+
+    async fn call(app: &Router, peer: &str, method: &str, uri: &str, cookie: Option<&str>, body: Option<Value>) -> (StatusCode, Value, Option<String>) {
+        let mut req = Request::builder().method(method).uri(uri).header("content-type", "application/json");
+        if let Some(c) = cookie {
+            req = req.header(header::COOKIE, format!("{COOKIE}={c}"));
+        }
+        let app = app.clone().layer(MockConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+        let res = app.oneshot(req.body(body.map_or(Body::empty(), |b| Body::from(b.to_string()))).unwrap()).await.unwrap();
+        let status = res.status();
+        let set = res.headers().get(header::SET_COOKIE).map(|v| v.to_str().unwrap().to_owned());
+        let token = set.and_then(|c| c.split(';').next().unwrap().strip_prefix(&format!("{COOKIE}=")).map(str::to_owned));
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null), token)
+    }
+
+    const REMOTE: &str = "203.0.113.9:5000";
+    const LOCAL: &str = "127.0.0.1:5000";
+
+    fn signup_body(shop: &str, email: &str, demo: bool) -> Option<Value> {
+        Some(json!({ "shop_name": shop, "email": email, "password": "long enough pw", "demo": demo }))
+    }
+
+    #[tokio::test]
+    async fn shops_are_separate_and_login_is_required() {
+        let s = setup("separate", false).await;
+        let (st, _, _) = call(&s.app, REMOTE, "GET", "/api/orders", None, None).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+        let (st, me_a, a) = call(&s.app, REMOTE, "POST", "/api/auth/signup", None, signup_body("Shop A", "a@a.in", true)).await;
+        assert_eq!(st, StatusCode::CREATED, "{me_a}");
+        let a = a.unwrap();
+        let (_, _, b) = call(&s.app, REMOTE, "POST", "/api/auth/signup", None, signup_body("Shop B", "b@b.in", false)).await;
+        let b = b.unwrap();
+        assert!(s.dir.join("shop-1.db").exists() && s.dir.join("shop-2.db").exists());
+
+        let (st, list_a, _) = call(&s.app, REMOTE, "GET", "/api/customers", Some(&a), None).await;
+        assert_eq!((st, list_a.as_array().unwrap().len()), (StatusCode::OK, 10), "demo data in shop A");
+        let (_, list_b, _) = call(&s.app, REMOTE, "GET", "/api/customers", Some(&b), None).await;
+        assert_eq!(list_b.as_array().unwrap().len(), 0, "shop B sees none of shop A's customers");
+
+        // Settings work for the signed-in owner even though the request is not local.
+        let (st, set, _) = call(&s.app, REMOTE, "GET", "/api/settings", Some(&b), None).await;
+        assert_eq!((st, set["shop_name"]["value"].clone()), (StatusCode::OK, json!("Shop B")));
+
+        let (st, me, _) = call(&s.app, REMOTE, "GET", "/api/auth/me", Some(&a), None).await;
+        assert_eq!((st, me["shop_name"].clone()), (StatusCode::OK, json!("Shop A")));
+        let (st, _, _) = call(&s.app, REMOTE, "POST", "/api/auth/logout", Some(&a), None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        let (st, _, _) = call(&s.app, REMOTE, "GET", "/api/customers", Some(&a), None).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED, "logged out");
+
+        let (st, _, _) = call(&s.app, REMOTE, "POST", "/api/auth/login", None, Some(json!({ "email": "a@a.in", "password": "nope nope" }))).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+        let (st, _, again) = call(&s.app, REMOTE, "POST", "/api/auth/login", None, Some(json!({ "email": "A@A.in", "password": "long enough pw" }))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(again.is_some());
+        let (st, _, _) = call(&s.app, REMOTE, "POST", "/api/auth/signup", None, signup_body("Again", "a@a.in", false)).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn customer_links_reach_only_their_shop() {
+        let s = setup("links", false).await;
+        let (_, _, a) = call(&s.app, REMOTE, "POST", "/api/auth/signup", None, signup_body("Shop A", "a@a.in", true)).await;
+        let a = a.unwrap();
+        let (_, _, b) = call(&s.app, REMOTE, "POST", "/api/auth/signup", None, signup_body("Shop B", "b@b.in", true)).await;
+        let b = b.unwrap();
+        let (st, link, _) = call(&s.app, REMOTE, "POST", "/api/customers/1/link", Some(&a), None).await;
+        assert_eq!(st, StatusCode::OK);
+        let token = link["token"].as_str().unwrap().to_owned();
+        assert!(token.starts_with("s1-") && link["path"] == format!("/chat.html?c={token}"));
+
+        let (st, chat, _) = call(&s.app, REMOTE, "GET", &format!("/api/c/{token}"), None, None).await;
+        assert_eq!((st, chat["shop"]["name"].clone()), (StatusCode::OK, json!("Shop A")));
+        // The same secret under another shop's prefix finds nothing.
+        let forged = token.replacen("s1-", "s2-", 1);
+        let (st, _, _) = call(&s.app, REMOTE, "GET", &format!("/api/c/{forged}"), None, None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _, _) = call(&s.app, REMOTE, "GET", "/api/c/s99-abc", None, None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _, _) = call(&s.app, REMOTE, "GET", &format!("/api/c/{}", &token[3..]), None, None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "a token without its shop");
+        let _ = b;
+    }
+
+    #[tokio::test]
+    async fn first_local_signup_keeps_the_existing_database() {
+        let s = setup("legacy", true).await;
+        // A remote sign-up never takes over the existing data.
+        let (_, _, r) = call(&s.app, REMOTE, "POST", "/api/auth/signup", None, signup_body("Stranger", "x@x.in", false)).await;
+        let (_, list, _) = call(&s.app, REMOTE, "GET", "/api/customers", Some(&r.unwrap()), None).await;
+        assert_eq!(list.as_array().unwrap().len(), 0);
+        // The owner on the laptop gets it, renamed.
+        let (st, me, l) = call(&s.app, LOCAL, "POST", "/api/auth/signup", None, signup_body("Patil Hardware", "owner@patil.in", false)).await;
+        assert_eq!((st, me["shop_id"].clone()), (StatusCode::CREATED, json!(1)));
+        let (_, list, _) = call(&s.app, LOCAL, "GET", "/api/customers", Some(&l.unwrap()), None).await;
+        assert_eq!(list.as_array().unwrap().len(), 10, "existing customers kept");
+    }
+
+    #[test]
+    fn route_parsing() {
+        assert_eq!(customer_route("/api/c/s12-abc/quotes/3/pdf"), Some((12, "/api/c/abc/quotes/3/pdf".into())));
+        assert_eq!(customer_route("/api/c/abc"), None);
+        assert_eq!(webhook_route("/api/s/4/whatsapp/meta"), Some((4, "/api/whatsapp/meta".into())));
+        assert_eq!(webhook_route("/api/s/4/orders"), None, "only webhooks are public");
+    }
+}

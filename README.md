@@ -59,6 +59,10 @@ cargo run -p quotient-agent --bin quotient-cli -- --customer 1 "Need 20 PVC pipe
 
 Web app on Vercel, API through a tunnel to the laptop: [docs/deploy.md](docs/deploy.md). Installs as an app on phones.
 
+## Many shops
+
+One server, many shops, each with its own login and data: [docs/multi-shop.md](docs/multi-shop.md).
+
 ## Team
 
 - P1: Vinayak Kamath

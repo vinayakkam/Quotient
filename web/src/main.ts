@@ -3,6 +3,7 @@ import "./theme";
 import "./shell";
 import { icon } from "./shell";
 import { authFetch } from "./auth";
+import { toJpeg } from "./image";
 
 const statusEl = document.querySelector<HTMLSpanElement>("#status")!;
 const form = document.querySelector<HTMLFormElement>("#settings")!;
@@ -244,22 +245,6 @@ async function loadLogo() {
   img.alt = "Shop logo";
   logoBox.replaceChildren(img);
   logoRemove.hidden = false;
-}
-
-async function toJpeg(file: File, max = 600): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/jpeg", 0.9));
-  if (!blob) throw new Error("this picture could not be read");
-  return blob;
 }
 
 document.querySelector("#logo-upload")!.addEventListener("click", () => logoFile.click());

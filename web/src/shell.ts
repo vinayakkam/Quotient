@@ -5,6 +5,7 @@
 // #global-search is wired by search.ts (P2/T26); #notify-count by notify.ts (P1/T31).
 
 import "./shell.css";
+import { logout, requireLogin } from "./auth";
 import { askPermissionOnce, startNotifications } from "./notify";
 import { installButton } from "./pwa";
 import { attachSearch } from "./search";
@@ -232,7 +233,27 @@ function mount() {
   frame.append(sidebar(), main);
   body.prepend(skip, topBar(), frame, tabBar());
   body.classList.add("has-shell");
-  startNotifications();
+  // Owner pages need a signed-in shop owner (P1/T38); show whose shop this is.
+  requireLogin().then((me) => {
+    if (!me) return;
+    const side = document.querySelector(".sidebar");
+    const who = make("div", "account");
+    const shop = make("strong", "", me.shop_name);
+    const email = make("span", "meta", me.email);
+    const out = make("button", "ghost", "Sign out");
+    out.type = "button";
+    out.addEventListener("click", () => logout());
+    who.append(shop, email, out);
+    side?.append(who);
+    const sheet = document.querySelector(".tabbar .sheet");
+    if (sheet) {
+      const out2 = make("button", "ghost side-link", "Sign out");
+      out2.type = "button";
+      out2.addEventListener("click", () => logout());
+      sheet.append(out2);
+    }
+    startNotifications();
+  });
 }
 
 /// Shows a pending-approval count now (notify.ts keeps it current by polling).

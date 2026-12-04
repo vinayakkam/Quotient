@@ -31,6 +31,7 @@ mod meta_whatsapp;
 mod product_images;
 mod settings_api;
 mod shop_logo;
+mod tenants;
 mod whatsapp;
 mod scheduler;
 
@@ -44,42 +45,37 @@ async fn main() {
     let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let addr = format!("{host}:{port}");
 
-    let db_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://quotient.db".into());
-    let db = quotient_core::connect(&db_url)
+    // Many shops (P1/T38): an accounts database plus one database per shop. The existing
+    // DATABASE_URL database becomes the first shop, kept for its owner's first sign-up.
+    let accounts_url = std::env::var("ACCOUNTS_DATABASE_URL").unwrap_or_else(|_| "sqlite://accounts.db".into());
+    let accounts = quotient_core::accounts::connect(&accounts_url)
         .await
-        .unwrap_or_else(|e| panic!("cannot open database {db_url}: {e}"));
-    if quotient_core::seed(&db).await.expect("seeding failed") {
-        tracing::info!("seeded empty database with demo data");
-    }
+        .unwrap_or_else(|e| panic!("cannot open accounts database {accounts_url}: {e}"));
+    let legacy = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://quotient.db".into());
+    let legacy_exists = legacy
+        .strip_prefix("sqlite://")
+        .is_some_and(|p| std::path::Path::new(p.split('?').next().unwrap_or(p)).exists());
+    let template = std::env::var("SHOP_DATABASE_URL").unwrap_or_else(|_| "sqlite://shops/shop-{id}.db".into());
+    let tenants = tenants::Tenants::new(accounts, template, legacy_exists.then_some(legacy.as_str()), None)
+        .await
+        .unwrap_or_else(|e| panic!("cannot start shops: {}", e.1));
 
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .unwrap_or_else(|e| panic!("cannot bind {addr}: {e}"));
     tracing::info!("listening on {addr}");
-    // Keys can also be set later in the settings panel; these are startup hints only.
-    if quotient_agent::llm_client(&db).await.ok().flatten().is_none() {
-        tracing::warn!("chat disabled until a Groq API key is set (settings panel or GROQ_API_KEY)");
-    }
-    if settings::payee(&db).await.ok().flatten().is_none() {
-        tracing::warn!("payment links disabled until a shop UPI id is set (settings panel or SHOP_UPI_ID)");
-    }
-    tokio::spawn(scheduler::run(db.clone(), scheduler::Config::from_env()));
-    let guard = access::Guard::from_env();
-    if guard.owner_token.is_none() && !host.starts_with("127.") && host != "localhost" && host != "::1" {
-        tracing::warn!("HOST={host} without OWNER_TOKEN: other devices will get 401 for every API call");
-    }
-    let app = router(db, None, guard);
-    // Peer addresses let /api/settings refuse requests from other machines.
+    tokio::spawn(tenants::run_scheduler(tenants.clone(), scheduler::Config::from_env()));
+    let app = tenants::app(tenants);
+    // Peer addresses let the first sign-up on this machine keep the existing database.
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .await
         .expect("server error");
 }
 
-/// Every API route. `llm` is a fixed model client for tests; `None` reads the Groq key
-/// from settings on each request. The shop's UPI id is likewise read from settings.
-/// Every route answers only callers on this machine or holding the owner token
-/// (`access::require_owner`), except the health check and the Twilio webhook.
-fn router(db: SqlitePool, llm: Option<quotient_agent::Client>, guard: access::Guard) -> Router {
+/// One shop's API: every business route over that shop's database. The tenant layer
+/// (tenants.rs) decides who may call it. `llm` is a fixed model client for tests; `None`
+/// reads the Groq key from the shop's settings on each request.
+pub(crate) fn shop_router(db: SqlitePool, llm: Option<quotient_agent::Client>) -> Router {
     app(db.clone())
         .merge(payment_router(db.clone(), None))
         .merge(settings_api::router(db.clone()))
@@ -90,9 +86,15 @@ fn router(db: SqlitePool, llm: Option<quotient_agent::Client>, guard: access::Gu
         .merge(product_images::router(db.clone()))
         .merge(shop_logo::router(db.clone()))
         .merge(customer_link::router(db.clone(), llm.clone()))
-        .merge(chat::router(db.clone(), llm))
+        .merge(chat::router(db, llm))
+}
+
+/// Single-shop API as before accounts: this machine or the owner token only. Kept for
+/// tests of the shop routes.
+#[cfg(test)]
+fn router(db: SqlitePool, llm: Option<quotient_agent::Client>, guard: access::Guard) -> Router {
+    shop_router(db.clone(), llm)
         .layer(axum::middleware::from_fn_with_state(guard, access::require_owner))
-        // Outermost, so a rebinding page is refused before anything else runs.
         .layer(axum::middleware::from_fn_with_state(access::Hosts::from_env(db), access::check_host))
 }
 
