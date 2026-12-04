@@ -1,18 +1,17 @@
-//! Minimal Claude Messages API client over raw HTTP (no official Rust SDK).
+//! Minimal Groq chat completions client (OpenAI-compatible API) over raw HTTP.
 
 use std::time::Duration;
 
-use reqwest::header::{HeaderMap, HeaderValue};
+use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
-pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
-const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
-const API_VERSION: &str = "2026-10-21";
-const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+/// Production Groq model with tool calling and JSON mode.
+pub const DEFAULT_MODEL: &str = "openai/gpt-oss-120b";
+const DEFAULT_BASE_URL: &str = "https://api.groq.com/openai/v1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("ANTHROPIC_API_KEY is not set")]
+    #[error("GROQ_API_KEY is not set")]
     MissingApiKey,
     #[error("API error {status}: {body}")]
     Api { status: u16, body: String },
@@ -30,17 +29,17 @@ pub struct Client {
 }
 
 impl Client {
-    /// Reads `ANTHROPIC_API_KEY`, and optionally `ANTHROPIC_BASE_URL` and `ANTHROPIC_MODEL`.
+    /// Reads `GROQ_API_KEY`, and optionally `GROQ_BASE_URL` and `GROQ_MODEL`.
     pub fn from_env() -> Result<Self, Error> {
-        let api_key = std::env::var("ANTHROPIC_API_KEY")
+        let api_key = std::env::var("GROQ_API_KEY")
             .ok()
             .filter(|k| !k.is_empty())
             .ok_or(Error::MissingApiKey)?;
-        let mut client = Self::new(api_key, Duration::from_secs(600))?;
-        if let Ok(url) = std::env::var("ANTHROPIC_BASE_URL") {
+        let mut client = Self::new(api_key, Duration::from_secs(60))?;
+        if let Ok(url) = std::env::var("GROQ_BASE_URL") {
             client.base_url = url;
         }
-        if let Ok(model) = std::env::var("ANTHROPIC_MODEL") {
+        if let Ok(model) = std::env::var("GROQ_MODEL") {
             client.model = model;
         }
         Ok(client)
@@ -62,24 +61,20 @@ impl Client {
         self
     }
 
-    /// POST /v1/messages. Fills `model` and server-side refusal `fallbacks` when absent.
-    /// Retries 408/409/429/5xx and connection errors with backoff, honouring
-    /// `retry-after` and `x-should-retry`.
-    pub async fn create_message(&self, mut body: Value) -> Result<Value, Error> {
+    /// POST /chat/completions. Fills `model` when absent.
+    /// Retries 408/409/429/5xx and connection errors with backoff, honouring `retry-after`.
+    pub async fn chat(&self, mut body: Value) -> Result<Value, Error> {
         if let Some(obj) = body.as_object_mut() {
             obj.entry("model").or_insert_with(|| json!(self.model));
-            obj.entry("fallbacks").or_insert_with(|| json!("default"));
         }
-        let url = format!("{}/v1/messages", self.base_url.trim_end_matches('/'));
+        let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
 
         let mut attempt = 0;
         loop {
             let result = self
                 .http
                 .post(&url)
-                .header("x-api-key", &self.api_key)
-                .header("anthropic-version", API_VERSION)
-                .header("anthropic-beta", FALLBACK_BETA)
+                .bearer_auth(&self.api_key)
                 .json(&body)
                 .send()
                 .await;
@@ -88,10 +83,9 @@ impl Client {
                 Ok(resp) if resp.status().is_success() => return Ok(resp.json().await?),
                 Ok(resp) => {
                     let status = resp.status().as_u16();
-                    let retry = should_retry(status, resp.headers());
                     let wait = backoff(attempt, retry_after(resp.headers()));
                     let err = Error::Api { status, body: resp.text().await.unwrap_or_default() };
-                    if !retry || attempt >= self.max_retries {
+                    if !is_retryable(status) || attempt >= self.max_retries {
                         return Err(err);
                     }
                     wait
@@ -107,18 +101,14 @@ impl Client {
     }
 }
 
-fn should_retry(status: u16, headers: &HeaderMap) -> bool {
-    match headers.get("x-should-retry").and_then(|v| v.to_str().ok()) {
-        Some("true") => true,
-        Some("false") => false,
-        _ => matches!(status, 408 | 409 | 429) || status >= 500,
-    }
+fn is_retryable(status: u16) -> bool {
+    matches!(status, 408 | 409 | 429) || status >= 500
 }
 
 fn retry_after(headers: &HeaderMap) -> Option<Duration> {
     headers
         .get("retry-after")
-        .and_then(|v: &HeaderValue| v.to_str().ok())
+        .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<f64>().ok())
         .filter(|s| s.is_finite() && *s >= 0.0 && *s <= 60.0)
         .map(Duration::from_secs_f64)
@@ -137,20 +127,27 @@ mod tests {
         atomic::{AtomicU32, Ordering},
     };
 
-    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+    use axum::{
+        Json, Router,
+        http::{HeaderMap as AxumHeaders, StatusCode},
+        response::IntoResponse,
+        routing::post,
+    };
 
     /// Mock API: answers each call with the next status in `statuses`; returns hit counter and URL.
     async fn mock(statuses: Vec<u16>) -> (Arc<AtomicU32>, String) {
         let hits = Arc::new(AtomicU32::new(0));
         let h = hits.clone();
         let app = Router::new().route(
-            "/v1/messages",
-            post(move |Json(body): Json<Value>| {
+            "/chat/completions",
+            post(move |headers: AxumHeaders, Json(body): Json<Value>| {
                 let n = h.fetch_add(1, Ordering::SeqCst) as usize;
                 let status = statuses[n.min(statuses.len() - 1)];
+                let auth = headers.get("authorization").map(|v| v.to_str().unwrap().to_owned());
                 async move {
                     let code = StatusCode::from_u16(status).unwrap();
-                    (code, [("retry-after", "0")], Json(json!({ "echo": body }))).into_response()
+                    let echo = json!({ "body": body, "auth": auth });
+                    (code, [("retry-after", "0")], Json(echo)).into_response()
                 }
             }),
         );
@@ -167,16 +164,16 @@ mod tests {
     #[tokio::test]
     async fn retries_429_then_succeeds_and_fills_defaults() {
         let (hits, url) = mock(vec![429, 200]).await;
-        let resp = client(&url).create_message(json!({ "max_tokens": 10 })).await.unwrap();
+        let resp = client(&url).chat(json!({ "messages": [] })).await.unwrap();
         assert_eq!(hits.load(Ordering::SeqCst), 2);
-        assert_eq!(resp["echo"]["model"], DEFAULT_MODEL);
-        assert_eq!(resp["echo"]["fallbacks"], "default");
+        assert_eq!(resp["body"]["model"], DEFAULT_MODEL);
+        assert_eq!(resp["auth"], "Bearer test-key");
     }
 
     #[tokio::test]
     async fn gives_up_after_max_retries() {
         let (hits, url) = mock(vec![503]).await;
-        let err = client(&url).create_message(json!({})).await.unwrap_err();
+        let err = client(&url).chat(json!({})).await.unwrap_err();
         assert!(matches!(err, Error::Api { status: 503, .. }));
         assert_eq!(hits.load(Ordering::SeqCst), 3);
     }
@@ -184,17 +181,17 @@ mod tests {
     #[tokio::test]
     async fn does_not_retry_400() {
         let (hits, url) = mock(vec![400]).await;
-        let err = client(&url).create_message(json!({})).await.unwrap_err();
+        let err = client(&url).chat(json!({})).await.unwrap_err();
         assert!(matches!(err, Error::Api { status: 400, .. }));
         assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 
     #[test]
-    fn should_retry_header_overrides_status() {
+    fn retry_after_parses_seconds_and_rejects_junk() {
         let mut h = HeaderMap::new();
-        h.insert("x-should-retry", HeaderValue::from_static("false"));
-        assert!(!should_retry(503, &h));
-        h.insert("x-should-retry", HeaderValue::from_static("true"));
-        assert!(should_retry(400, &h));
+        h.insert("retry-after", "1.5".parse().unwrap());
+        assert_eq!(retry_after(&h), Some(Duration::from_millis(1500)));
+        h.insert("retry-after", "soon".parse().unwrap());
+        assert_eq!(retry_after(&h), None);
     }
 }
