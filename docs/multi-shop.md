@@ -19,6 +19,25 @@ approvals, chats, audit log, settings, logo and WhatsApp connection.
   shown in each shop's settings. The business routes themselves are unchanged.
 - **Reminders** run for every shop on one timer.
 
+## Shop databases on Turso
+
+With `TURSO_API_TOKEN` (a Platform API token) and `TURSO_ORG` (the organisation slug)
+set, sign-up creates each new shop's database on Turso
+(`POST https://api.turso.tech/v1/organizations/{org}/databases` with
+`{"name": "quotient-shop-{id}", "group": TURSO_GROUP}`) and stores `libsql://<Hostname>`
+as the shop's database URL. Without them, shops stay local files from `SHOP_DATABASE_URL`.
+
+- `TURSO_GROUP` (default `default`): the group the databases go in.
+- `TURSO_AUTH_TOKEN`: one group token (`turso group tokens create <group>`) that opens
+  every shop database in the group.
+- `TURSO_DB_PREFIX` (default `quotient-shop-`): change it when two servers share one
+  organisation, so their shop ids cannot clash.
+- Accounts on Turso: create one database for them and set
+  `ACCOUNTS_DATABASE_URL=libsql://<its hostname>` (same group, so the same token works).
+- If Turso refuses or is unreachable, the sign-up fails with "try again" and leaves no
+  shop behind; a database made for a sign-up that then fails is deleted again.
+- Shops that already exist keep their database; there is no automatic copy to Turso.
+
 ## The database from before accounts
 
 On first start the existing `DATABASE_URL` database (`quotient.db`) is registered as
