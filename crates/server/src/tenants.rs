@@ -85,7 +85,7 @@ impl From<AccountError> for ApiError {
 impl Tenants {
     /// `legacy_db_url`: a shop database from before accounts. It is registered as the first
     /// shop (without an owner) so the first owner who signs up on this machine keeps its data.
-    pub async fn new(
+    pub(crate) async fn new(
         accounts: SqlitePool,
         shop_db_template: String,
         legacy_db_url: Option<&str>,
@@ -110,7 +110,7 @@ impl Tenants {
     }
 
     /// Create each new shop's database on Turso (see turso.rs).
-    pub fn with_turso(mut self, turso: Option<crate::turso::Turso>) -> Self {
+    pub(crate) fn with_turso(mut self, turso: Option<crate::turso::Turso>) -> Self {
         if let Some(t) = &turso {
             tracing::info!("new shops get a Turso database ({})", t.db_name(0).trim_end_matches('0'));
         }
@@ -119,7 +119,7 @@ impl Tenants {
     }
 
     /// The shop's database and router, opened on first use.
-    pub async fn shop(&self, id: i64) -> Result<(SqlitePool, Router), ApiError> {
+    pub(crate) async fn shop(&self, id: i64) -> Result<(SqlitePool, Router), ApiError> {
         if let Some(hit) = self.shops.read().await.get(&id) {
             return Ok(hit.clone());
         }
