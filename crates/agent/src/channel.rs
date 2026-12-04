@@ -53,6 +53,8 @@ pub enum ChannelError {
     UnknownCustomer(i64),
     #[error("message is empty")]
     EmptyMessage,
+    #[error("message is too long ({0} characters, at most {MAX_MESSAGE_CHARS})")]
+    TooLong(usize),
     #[error("give customer_id or phone")]
     MissingCustomer,
     #[error("phone number {0:?} is not valid (8 to 15 digits)")]
@@ -65,6 +67,9 @@ pub enum ChannelError {
     Db(#[from] quotient_core::DbError),
 }
 
+/// Longest customer message accepted, in characters. An order with many lines fits.
+pub const MAX_MESSAGE_CHARS: usize = 2000;
+
 /// Store the customer's message, quote it (or ask a question), and store the reply.
 /// An answer to an open clarifying question is merged with that enquiry's text.
 pub async fn handle_message(
@@ -76,6 +81,12 @@ pub async fn handle_message(
     let text = text.trim();
     if text.is_empty() {
         return Err(ChannelError::EmptyMessage);
+    }
+    // Every message goes to the model, and answers are merged into the enquiry: a cap
+    // keeps one customer from sending megabytes through a public link.
+    let chars = text.chars().count();
+    if chars > MAX_MESSAGE_CHARS {
+        return Err(ChannelError::TooLong(chars));
     }
     customer::get_customer(pool, customer_id)
         .await?
@@ -346,6 +357,13 @@ mod tests {
             handle_message(&client, &pool, 1, "   ").await,
             Err(ChannelError::EmptyMessage)
         ));
+        let before = chat::list_messages(&pool, 1).await.unwrap().len();
+        let long = "pipe ".repeat(MAX_MESSAGE_CHARS / 5 + 1);
+        assert!(matches!(
+            handle_message(&client, &pool, 1, &long).await,
+            Err(ChannelError::TooLong(n)) if n > MAX_MESSAGE_CHARS
+        ));
+        assert_eq!(chat::list_messages(&pool, 1).await.unwrap().len(), before, "nothing stored");
     }
 
     /// Draft enquiry 1 directly (no model) and file it for approval, as draft_quote does.

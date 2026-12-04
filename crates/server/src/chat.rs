@@ -61,6 +61,7 @@ impl From<ChannelError> for ApiError {
     fn from(e: ChannelError) -> Self {
         match e {
             ChannelError::UnknownCustomer(_) => ApiError(StatusCode::NOT_FOUND, e.to_string()),
+            ChannelError::TooLong(_) => ApiError(StatusCode::PAYLOAD_TOO_LARGE, e.to_string()),
             ChannelError::EmptyMessage
             | ChannelError::MissingCustomer
             | ChannelError::InvalidPhone(_) => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
