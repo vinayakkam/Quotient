@@ -6,7 +6,8 @@ use quotient_core::{
     SqlitePool,
     approval::{self, ActionType},
     audit::{self, Actor},
-    enquiry, quote,
+    enquiry,
+    quote::{self, LineInput},
 };
 use serde_json::{Value, json};
 
@@ -35,6 +36,8 @@ pub enum FlowError {
     StillPending(i64),
     #[error("approval {0} is not a quote approval")]
     NotQuoteApproval(i64),
+    #[error("approval {0} was already re-planned")]
+    AlreadyReplanned(i64),
     #[error("database error: {0}")]
     Db(#[from] quotient_core::DbError),
 }
@@ -63,11 +66,15 @@ pub enum Resumed {
         quote_id: i64,
         customer_message: String,
     },
-    /// Owner edited the quote; `payload` holds the edit to re-plan from (P1/T8).
-    Edited {
+    /// Owner edited the quote. The quote was rebuilt from the edit and filed as a new
+    /// pending approval (`approval_id`). If the edit could not be applied, `error` says
+    /// why and the original quote is back in the queue unchanged.
+    Replanned {
         enquiry_id: i64,
-        quote_id: i64,
-        payload: Value,
+        old_quote_id: i64,
+        quote: Value,
+        approval_id: i64,
+        error: Option<String>,
     },
     /// Rejected: nothing goes to the customer; the enquiry is closed.
     Rejected {
@@ -92,7 +99,8 @@ pub async fn draft_quote(
         Ok(p) => p,
         Err(e) => {
             enquiry::update_enquiry(pool, enquiry_id, "failed", None).await?;
-            let details = json!({ "enquiry_id": enquiry_id, "stage": "parse", "error": e.to_string() });
+            let details =
+                json!({ "enquiry_id": enquiry_id, "stage": "parse", "error": e.to_string() });
             audit::record(pool, Actor::Agent, "enquiry.failed", &details).await?;
             return Err(e.into());
         }
@@ -117,7 +125,8 @@ pub async fn draft_quote(
         Ok(run) => run,
         Err(e) => {
             enquiry::update_enquiry(pool, enquiry_id, "failed", None).await?;
-            let details = json!({ "enquiry_id": enquiry_id, "stage": "agent", "error": e.to_string() });
+            let details =
+                json!({ "enquiry_id": enquiry_id, "stage": "agent", "error": e.to_string() });
             audit::record(pool, Actor::Agent, "enquiry.failed", &details).await?;
             return Err(e.into());
         }
@@ -202,11 +211,17 @@ pub async fn resume(pool: &SqlitePool, approval_id: i64) -> Result<Resumed, Flow
                 customer_message,
             }
         }
-        "edited" => Resumed::Edited {
-            enquiry_id,
-            quote_id,
-            payload: a.payload,
-        },
+        "edited" => {
+            replan(
+                pool,
+                approval_id,
+                enquiry_id,
+                quote_id,
+                &a.payload,
+                a.owner_note,
+            )
+            .await?
+        }
         "rejected" => {
             quote::set_quote_status(pool, quote_id, "rejected").await?;
             enquiry::update_enquiry(pool, enquiry_id, "closed", None).await?;
@@ -217,6 +232,114 @@ pub async fn resume(pool: &SqlitePool, approval_id: i64) -> Result<Resumed, Flow
             }
         }
         _ => return Err(FlowError::StillPending(approval_id)),
+    })
+}
+
+/// Rebuild an edited quote and send it back to the owner as a new approval.
+async fn replan(
+    pool: &SqlitePool,
+    approval_id: i64,
+    enquiry_id: i64,
+    old_quote_id: i64,
+    payload: &Value,
+    owner_note: Option<String>,
+) -> Result<Resumed, FlowError> {
+    // shortcut: only catches repeats while the follow-up approval is still pending or the
+    // old quote is superseded; store a replanned_into link on the approval if that matters.
+    let replanned = |p: &Value| p["replanned_from"].as_i64() == Some(approval_id);
+    if quote::quote_status(pool, old_quote_id).await?.as_deref() == Some("superseded")
+        || approval::list_pending(pool)
+            .await?
+            .iter()
+            .any(|a| replanned(&a.payload))
+    {
+        return Err(FlowError::AlreadyReplanned(approval_id));
+    }
+
+    // The owner's lines win; without them keep the old lines (prices included).
+    let source = if payload["lines"].is_array() {
+        &payload["lines"]
+    } else {
+        &payload["quote"]["lines"]
+    };
+    let lines: Result<Vec<LineInput>, String> = source
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|l| {
+            let int = |k: &str| {
+                l[k].as_i64()
+                    .ok_or(format!("line `{k}` must be an integer"))
+            };
+            Ok(LineInput {
+                product_id: int("product_id")?,
+                qty: int("qty")?,
+                unit_price_paise: match &l["unit_price_paise"] {
+                    Value::Null => None,
+                    v => Some(
+                        v.as_i64()
+                            .ok_or("line `unit_price_paise` must be an integer")?,
+                    ),
+                },
+            })
+        })
+        .collect();
+    let rebuilt = match lines {
+        Ok(lines) => quote::create_quote(pool, enquiry_id, &lines)
+            .await
+            .map_err(|e| e.to_string()),
+        Err(e) => Err(e),
+    };
+
+    let old_quote = payload["quote"].clone();
+    let (mut new_quote, summary, error) = match rebuilt {
+        Ok(q) => {
+            quote::set_quote_status(pool, old_quote_id, "superseded").await?;
+            let q = json!(q);
+            let summary = format!(
+                "Owner edit applied{}. Total was {}, now {}.",
+                owner_note.map(|n| format!(" ({n})")).unwrap_or_default(),
+                rupees(&old_quote["total_paise"]),
+                rupees(&q["total_paise"])
+            );
+            (q, summary, None)
+        }
+        Err(e) => {
+            let summary =
+                format!("Your edit could not be applied: {e}. The original quote is unchanged.");
+            (old_quote, summary, Some(e))
+        }
+    };
+    let new_quote_id = new_quote["id"].as_i64().unwrap_or(old_quote_id);
+    new_quote["status"] = json!("pending_approval");
+    let request = approval::request_approval(
+        pool,
+        ActionType::SendQuote,
+        &json!({
+            "enquiry_id": enquiry_id,
+            "quote_id": new_quote_id,
+            "quote": new_quote,
+            "summary": summary,
+            "customer_message": quote_message(&new_quote),
+            "replanned_from": approval_id,
+        }),
+    )
+    .await?;
+    quote::set_quote_status(pool, new_quote_id, "pending_approval").await?;
+    let details = json!({
+        "approval_id": approval_id,
+        "new_approval_id": request.id,
+        "old_quote_id": old_quote_id,
+        "new_quote_id": new_quote_id,
+        "error": error,
+    });
+    audit::record(pool, Actor::Agent, "quote.replanned", &details).await?;
+    Ok(Resumed::Replanned {
+        enquiry_id,
+        old_quote_id,
+        quote: new_quote,
+        approval_id: request.id,
+        error,
     })
 }
 
@@ -332,7 +455,10 @@ mod tests {
         // Audit trail, oldest first: customer message, parse, each tool call, approval request.
         let mut log = audit::list(&pool, 50).await.unwrap();
         log.reverse();
-        let actions: Vec<_> = log.iter().map(|e| (e.actor.as_str(), e.action.as_str())).collect();
+        let actions: Vec<_> = log
+            .iter()
+            .map(|e| (e.actor.as_str(), e.action.as_str()))
+            .collect();
         assert_eq!(
             actions,
             [
@@ -459,26 +585,98 @@ mod tests {
         assert_eq!(quote_status(&pool, q).await, "rejected");
         assert_eq!(status(&pool, 1).await, "closed");
 
+        // Edit: only the changed lines are sent; ids come from the merged payload.
         let (q, a) = pending_quote(&pool).await;
-        let edit = json!({ "enquiry_id": 1, "quote_id": q, "lines": [{ "product_id": 1, "qty": 2, "unit_price_paise": 17000 }] });
+        let edit = json!({ "lines": [{ "product_id": 1, "qty": 3, "unit_price_paise": 17000 }] });
         decide(
             &pool,
             a,
             Decision::Edit {
-                payload: edit.clone(),
+                payload: edit,
+                note: Some("loyal customer".into()),
+            },
+        )
+        .await
+        .unwrap();
+        let Resumed::Replanned {
+            old_quote_id,
+            quote,
+            approval_id,
+            error,
+            ..
+        } = resume(&pool, a).await.unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!((old_quote_id, error), (q, None));
+        // 3 x Rs 170 = Rs 510 + 18% GST = Rs 601.80, at the owner's price.
+        assert_eq!(quote["total_paise"], 60_180);
+        assert_eq!(quote["lines"][0]["catalog_price_paise"], 18_000);
+        assert_eq!(quote_status(&pool, q).await, "superseded");
+        let new_id = quote["id"].as_i64().unwrap();
+        assert_eq!(quote_status(&pool, new_id).await, "pending_approval");
+        let next = approval::get_approval(&pool, approval_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.status, "pending");
+        assert_eq!(next.payload["replanned_from"], a);
+        assert!(
+            next.payload["summary"]
+                .as_str()
+                .unwrap()
+                .contains("loyal customer")
+        );
+        assert!(
+            next.payload["customer_message"]
+                .as_str()
+                .unwrap()
+                .contains("Rs 601.80")
+        );
+        assert!(matches!(
+            resume(&pool, a).await,
+            Err(FlowError::AlreadyReplanned(_))
+        ));
+
+        // Bad edit: the original quote goes back to the owner with the reason.
+        let (q, a) = pending_quote(&pool).await;
+        let bad = json!({ "lines": [{ "product_id": 999, "qty": 1 }] });
+        decide(
+            &pool,
+            a,
+            Decision::Edit {
+                payload: bad,
                 note: None,
             },
         )
         .await
         .unwrap();
-        assert_eq!(
-            resume(&pool, a).await.unwrap(),
-            Resumed::Edited {
-                enquiry_id: 1,
-                quote_id: q,
-                payload: edit
-            }
+        let Resumed::Replanned {
+            quote,
+            approval_id,
+            error,
+            ..
+        } = resume(&pool, a).await.unwrap()
+        else {
+            panic!()
+        };
+        assert!(error.unwrap().contains("999"));
+        assert_eq!(quote["id"], q);
+        assert_eq!(quote_status(&pool, q).await, "pending_approval");
+        let next = approval::get_approval(&pool, approval_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            next.payload["summary"]
+                .as_str()
+                .unwrap()
+                .contains("could not be applied")
         );
+        assert!(matches!(
+            resume(&pool, a).await,
+            Err(FlowError::AlreadyReplanned(_))
+        ));
 
         assert!(matches!(
             resume(&pool, 999).await,
