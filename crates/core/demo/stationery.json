@@ -1,0 +1,131 @@
+{
+ "products": [
+  {
+   "name": "Classmate Notebook, 172 pages",
+   "unit": "pcs",
+   "price": 48,
+   "gst": 12,
+   "stock": 200,
+   "category": "notebooks",
+   "hsn": "4820"
+  },
+  {
+   "name": "Reynolds Ball Pen, pack of 10",
+   "unit": "pack",
+   "price": 60,
+   "gst": 18,
+   "stock": 120,
+   "category": "pens",
+   "hsn": "9608"
+  },
+  {
+   "name": "JK Copier A4 Paper, 500 sheets",
+   "unit": "ream",
+   "price": 310,
+   "gst": 12,
+   "stock": 50,
+   "category": "paper",
+   "hsn": "4802"
+  },
+  {
+   "name": "Faber-Castell Pencils, pack of 10",
+   "unit": "pack",
+   "price": 50,
+   "gst": 12,
+   "stock": 90,
+   "category": "pens",
+   "hsn": "9609"
+  },
+  {
+   "name": "Camlin Geometry Box",
+   "unit": "pcs",
+   "price": 120,
+   "gst": 18,
+   "stock": 40,
+   "category": "school",
+   "hsn": "9017"
+  },
+  {
+   "name": "Fevicol MR, 200 g",
+   "unit": "pcs",
+   "price": 65,
+   "gst": 18,
+   "stock": 60,
+   "category": "adhesives",
+   "hsn": "3506"
+  },
+  {
+   "name": "Stapler No. 10 with pins",
+   "unit": "pcs",
+   "price": 95,
+   "gst": 18,
+   "stock": 35,
+   "category": "office",
+   "hsn": "8472"
+  },
+  {
+   "name": "Box File, A4",
+   "unit": "pcs",
+   "price": 85,
+   "gst": 18,
+   "stock": 70,
+   "category": "office",
+   "hsn": "4820"
+  },
+  {
+   "name": "Whiteboard Marker, pack of 4",
+   "unit": "pack",
+   "price": 120,
+   "gst": 18,
+   "stock": 50,
+   "category": "office",
+   "hsn": "9608"
+  },
+  {
+   "name": "Chart Paper, white",
+   "unit": "sheet",
+   "price": 10,
+   "gst": 12,
+   "stock": 300,
+   "category": "school",
+   "hsn": "4802"
+  },
+  {
+   "name": "Kangaro Punching Machine",
+   "unit": "pcs",
+   "price": 180,
+   "gst": 18,
+   "stock": 20,
+   "category": "office",
+   "hsn": "8472"
+  },
+  {
+   "name": "Oxford English Dictionary",
+   "unit": "pcs",
+   "price": 450,
+   "gst": 0,
+   "stock": 10,
+   "category": "books",
+   "hsn": "4901"
+  }
+ ],
+ "customers": [
+  {
+   "name": "St. Mary's School",
+   "phone": "+919811300301",
+   "gstin": "07LMNOP4321Q1Z6"
+  },
+  {
+   "name": "Bright Tuition Centre",
+   "phone": "+919811300302"
+  },
+  {
+   "name": "Kavya Nair",
+   "phone": "+919811300303"
+  },
+  {
+   "name": "Rao and Associates",
+   "phone": "+919811300304"
+  }
+ ]
+}

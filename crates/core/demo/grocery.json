@@ -1,0 +1,131 @@
+{
+ "products": [
+  {
+   "name": "Basmati Rice, 5 kg",
+   "unit": "bag",
+   "price": 520,
+   "gst": 5,
+   "stock": 40,
+   "category": "staples",
+   "hsn": "1006"
+  },
+  {
+   "name": "Toor Dal, 1 kg",
+   "unit": "pack",
+   "price": 165,
+   "gst": 0,
+   "stock": 60,
+   "category": "staples",
+   "hsn": "0713"
+  },
+  {
+   "name": "Aashirvaad Atta, 10 kg",
+   "unit": "bag",
+   "price": 470,
+   "gst": 5,
+   "stock": 25,
+   "category": "staples",
+   "hsn": "1101"
+  },
+  {
+   "name": "Sugar, 1 kg",
+   "unit": "pack",
+   "price": 48,
+   "gst": 5,
+   "stock": 80,
+   "category": "staples",
+   "hsn": "1701"
+  },
+  {
+   "name": "Fortune Sunflower Oil, 1 L",
+   "unit": "bottle",
+   "price": 155,
+   "gst": 5,
+   "stock": 50,
+   "category": "staples",
+   "hsn": "1512"
+  },
+  {
+   "name": "Tata Salt, 1 kg",
+   "unit": "pack",
+   "price": 28,
+   "gst": 0,
+   "stock": 100,
+   "category": "staples",
+   "hsn": "2501"
+  },
+  {
+   "name": "Amul Butter, 500 g",
+   "unit": "pack",
+   "price": 275,
+   "gst": 12,
+   "stock": 20,
+   "category": "dairy",
+   "hsn": "0405"
+  },
+  {
+   "name": "Tata Tea Gold, 500 g",
+   "unit": "pack",
+   "price": 290,
+   "gst": 5,
+   "stock": 35,
+   "category": "beverages",
+   "hsn": "0902"
+  },
+  {
+   "name": "Parle-G Biscuits, 800 g",
+   "unit": "pack",
+   "price": 90,
+   "gst": 18,
+   "stock": 60,
+   "category": "snacks",
+   "hsn": "1905"
+  },
+  {
+   "name": "Maggi Noodles, pack of 12",
+   "unit": "pack",
+   "price": 168,
+   "gst": 18,
+   "stock": 30,
+   "category": "snacks",
+   "hsn": "1902"
+  },
+  {
+   "name": "Surf Excel Detergent, 1 kg",
+   "unit": "pack",
+   "price": 145,
+   "gst": 18,
+   "stock": 40,
+   "category": "household",
+   "hsn": "3402"
+  },
+  {
+   "name": "Vim Dishwash Bar, 3 x 200 g",
+   "unit": "pack",
+   "price": 60,
+   "gst": 18,
+   "stock": 45,
+   "category": "household",
+   "hsn": "3401"
+  }
+ ],
+ "customers": [
+  {
+   "name": "Lakshmi Stores",
+   "phone": "+919845000101",
+   "gstin": "29PQRST5678K1ZY"
+  },
+  {
+   "name": "Hotel Udupi Grand",
+   "phone": "+919845000102"
+  },
+  {
+   "name": "Meena Rao",
+   "phone": "+919845000103"
+  },
+  {
+   "name": "Hostel Mess Manager",
+   "phone": "+919845000104"
+  }
+ ]
+}

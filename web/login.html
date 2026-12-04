@@ -20,7 +20,7 @@
       .tabs { display: flex; width: 100%; margin-bottom: var(--space-4); }
       .tabs button { flex: 1; }
       label { display: block; font-weight: 700; margin-top: var(--space-4); }
-      input[type="email"], input[type="password"], input[type="text"] { width: 100%; margin-top: var(--space-1); }
+      input[type="email"], input[type="password"], input[type="text"], input[type="tel"], select { width: 100%; margin-top: var(--space-1); }
       .check { display: flex; align-items: center; gap: var(--space-2); font-weight: 400; }
       .check input { min-height: auto; width: 18px; height: 18px; }
       .submit { width: 100%; margin-top: var(--space-5); }
@@ -58,6 +58,21 @@
         <form id="form-signup" role="tabpanel" aria-labelledby="tab-signup" hidden>
           <label for="shop-name">Shop name</label>
           <input id="shop-name" type="text" autocomplete="organization" required placeholder="Patil Hardware" />
+          <label for="shop-type">Type of shop</label>
+          <select id="shop-type">
+            <option value="hardware">Hardware and building materials</option>
+            <option value="grocery">Kirana and grocery</option>
+            <option value="electronics">Mobiles and electronics</option>
+            <option value="stationery">Stationery and books</option>
+            <option value="pharmacy">Pharmacy and wellness</option>
+            <option value="clothing">Clothing and textiles</option>
+            <option value="other">Other</option>
+          </select>
+          <label for="shop-address">Address</label>
+          <input id="shop-address" type="text" autocomplete="street-address" placeholder="Shop 12, Hampankatta, Mangalore 575001" />
+          <label for="shop-gstin">GSTIN (optional)</label>
+          <input id="shop-gstin" type="text" maxlength="15" autocapitalize="characters" placeholder="29KSHPS4821H1Z4" />
+          <p class="hint">Printed on quotes and tax invoices. Leave empty if the shop is not GST registered.</p>
           <label for="signup-email">Your email</label>
           <input id="signup-email" type="email" autocomplete="username" required />
           <label for="signup-password">Password (8 or more characters)</label>
@@ -68,7 +83,7 @@
             <input id="logo" type="file" accept="image/png,image/jpeg,image/webp" />
           </div>
           <p class="hint">Printed on your quotes and tax invoices. You can change it later in Settings.</p>
-          <label class="check"><input id="demo" type="checkbox" checked /> Start with a demo catalogue and customers</label>
+          <label class="check"><input id="demo" type="checkbox" checked /> Start with a demo catalogue and customers for this type of shop</label>
           <p class="hint">Each shop's customers, products, quotes and settings are kept apart from every other shop.</p>
           <button class="primary submit" type="submit">Create shop</button>
         </form>

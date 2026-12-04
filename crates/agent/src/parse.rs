@@ -34,7 +34,7 @@ pub enum ParseError {
     Invalid(String),
 }
 
-const SYSTEM: &str = r#"You extract product orders from messages sent to an Indian hardware and building-materials shop.
+const SYSTEM: &str = r#"You extract product orders from messages sent to a small Indian shop (hardware, building materials, kirana or grocery, electronics, stationery, pharmacy, clothing or similar).
 Messages may be in English, Hindi or Hinglish, with typos.
 Reply with only a JSON object of this exact shape:
 {"items": [{"description": string, "quantity": number, "unit": string or null}], "notes": string or null, "clarification": string or null}

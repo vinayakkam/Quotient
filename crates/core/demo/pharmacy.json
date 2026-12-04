@@ -1,0 +1,131 @@
+{
+ "products": [
+  {
+   "name": "Paracetamol 500 mg, strip of 10",
+   "unit": "strip",
+   "price": 20,
+   "gst": 12,
+   "stock": 300,
+   "category": "medicines",
+   "hsn": "3004"
+  },
+  {
+   "name": "Crocin Advance, strip of 15",
+   "unit": "strip",
+   "price": 35,
+   "gst": 12,
+   "stock": 150,
+   "category": "medicines",
+   "hsn": "3004"
+  },
+  {
+   "name": "ORS Electral Powder, 21 g",
+   "unit": "sachet",
+   "price": 22,
+   "gst": 12,
+   "stock": 200,
+   "category": "medicines",
+   "hsn": "3004"
+  },
+  {
+   "name": "Dettol Antiseptic Liquid, 250 ml",
+   "unit": "bottle",
+   "price": 135,
+   "gst": 18,
+   "stock": 40,
+   "category": "first aid",
+   "hsn": "3808"
+  },
+  {
+   "name": "Band-Aid, pack of 100",
+   "unit": "box",
+   "price": 180,
+   "gst": 12,
+   "stock": 30,
+   "category": "first aid",
+   "hsn": "3005"
+  },
+  {
+   "name": "Digital Thermometer",
+   "unit": "pcs",
+   "price": 250,
+   "gst": 12,
+   "stock": 20,
+   "category": "devices",
+   "hsn": "9025"
+  },
+  {
+   "name": "Omron BP Monitor HEM-7120",
+   "unit": "pcs",
+   "price": 2199,
+   "gst": 12,
+   "stock": 5,
+   "category": "devices",
+   "hsn": "9018"
+  },
+  {
+   "name": "Vicks VapoRub, 50 ml",
+   "unit": "pcs",
+   "price": 155,
+   "gst": 12,
+   "stock": 45,
+   "category": "wellness",
+   "hsn": "3004"
+  },
+  {
+   "name": "Himalaya Neem Face Wash, 150 ml",
+   "unit": "pcs",
+   "price": 190,
+   "gst": 18,
+   "stock": 35,
+   "category": "personal care",
+   "hsn": "3304"
+  },
+  {
+   "name": "N95 Mask, pack of 5",
+   "unit": "pack",
+   "price": 250,
+   "gst": 5,
+   "stock": 60,
+   "category": "first aid",
+   "hsn": "6307"
+  },
+  {
+   "name": "Hand Sanitizer, 500 ml",
+   "unit": "bottle",
+   "price": 160,
+   "gst": 18,
+   "stock": 50,
+   "category": "personal care",
+   "hsn": "3808"
+  },
+  {
+   "name": "Volini Spray, 100 g",
+   "unit": "pcs",
+   "price": 230,
+   "gst": 12,
+   "stock": 25,
+   "category": "wellness",
+   "hsn": "3004"
+  }
+ ],
+ "customers": [
+  {
+   "name": "Sunrise Clinic",
+   "phone": "+919887400401",
+   "gstin": "29PQRST5678K1ZY"
+  },
+  {
+   "name": "Mr. Gopal Krishna",
+   "phone": "+919887400402"
+  },
+  {
+   "name": "Old Age Home Trust",
+   "phone": "+919887400403"
+  },
+  {
+   "name": "Priya Menon",
+   "phone": "+919887400404"
+  }
+ ]
+}

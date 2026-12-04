@@ -158,6 +158,15 @@ struct Signup {
     shop_name: String,
     email: String,
     password: String,
+    /// Shop address for quotes and invoices.
+    #[serde(default)]
+    address: Option<String>,
+    /// Shop GSTIN; optional for shops not registered for GST.
+    #[serde(default)]
+    gstin: Option<String>,
+    /// demo::SHOP_TYPES key; picks the demo catalogue.
+    #[serde(default)]
+    shop_type: Option<String>,
     /// Start with the demo catalogue and customers.
     #[serde(default)]
     demo: bool,
@@ -170,6 +179,18 @@ async fn signup(
     body: Result<Json<Signup>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(b) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
+    // Check the shop details before creating anything.
+    let gstin = match b.gstin.as_deref().map(str::trim).filter(|g| !g.is_empty()) {
+        Some(g) => Some(quotient_core::gstin::normalize(g).ok_or_else(|| {
+            ApiError(StatusCode::BAD_REQUEST, format!("`{g}` is not a valid GSTIN (15 characters, e.g. 27ABCDE1234F1Z0)"))
+        })?),
+        None => None,
+    };
+    let shop_type = b.shop_type.as_deref().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("hardware");
+    if !quotient_core::demo::is_shop_type(shop_type) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, format!("unknown shop type `{shop_type}`")));
+    }
+    let address = b.address.as_deref().map(str::trim).filter(|a| !a.is_empty());
     if !t.login_limit.allow("signup") {
         return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many sign-ups; wait a minute".into()));
     }
@@ -189,12 +210,24 @@ async fn signup(
             }
             let db = quotient_core::connect(&shop.db_url).await?;
             if b.demo {
-                quotient_core::seed(&db).await?;
+                quotient_core::demo::seed_for(&db, shop_type).await?;
             }
-            quotient_core::settings::set_setting(&db, quotient_core::settings::SHOP_NAME, Some(&b.shop_name)).await?;
             shop
         }
     };
+    // Shop details go into the shop's own settings (also for a claimed existing shop).
+    {
+        use quotient_core::settings::{self, SHOP_ADDRESS, SHOP_GSTIN, SHOP_NAME, SHOP_TYPE};
+        let db = quotient_core::connect(&shop.db_url).await?;
+        settings::set_setting(&db, SHOP_NAME, Some(&b.shop_name)).await?;
+        settings::set_setting(&db, SHOP_TYPE, Some(shop_type)).await?;
+        if let Some(a) = address {
+            settings::set_setting(&db, SHOP_ADDRESS, Some(a)).await?;
+        }
+        if let Some(g) = &gstin {
+            settings::set_setting(&db, SHOP_GSTIN, Some(g)).await?;
+        }
+    }
     let user = accounts::add_owner(&t.accounts, shop.id, &b.email, &b.password).await?;
     let token = accounts::new_session(&t.accounts, user).await?;
     let me = accounts::session(&t.accounts, &token).await?;
@@ -400,6 +433,22 @@ mod tests {
         // Settings work for the signed-in owner even though the request is not local.
         let (st, set, _) = call(&s.app, REMOTE, "GET", "/api/settings", Some(&b), None).await;
         assert_eq!((st, set["shop_name"]["value"].clone()), (StatusCode::OK, json!("Shop B")));
+
+        // Address, GSTIN and shop type at sign-up land in that shop's settings; a bad GSTIN creates nothing.
+        let bad = json!({ "shop_name": "C", "email": "c@c.in", "password": "long enough pw", "gstin": "27ABCDE1234F1Z1" });
+        let (st, _, _) = call(&s.app, REMOTE, "POST", "/api/auth/signup", None, Some(bad)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let good = json!({ "shop_name": "Kirana C", "email": "c@c.in", "password": "long enough pw", "gstin": "27abcde1234f1z0",
+            "address": "MG Road, Mangalore", "shop_type": "grocery", "demo": true });
+        let (st, _, c) = call(&s.app, REMOTE, "POST", "/api/auth/signup", None, Some(good)).await;
+        assert_eq!(st, StatusCode::CREATED);
+        let c = c.unwrap();
+        let (_, set, _) = call(&s.app, REMOTE, "GET", "/api/settings", Some(&c), None).await;
+        assert_eq!(set["shop_gstin"]["value"], "27ABCDE1234F1Z0");
+        assert_eq!(set["shop_address"]["value"], "MG Road, Mangalore");
+        assert_eq!(set["shop_type"]["value"], "grocery");
+        let (_, prods, _) = call(&s.app, REMOTE, "GET", "/api/products", Some(&c), None).await;
+        assert_eq!(prods.as_array().unwrap().len(), 12, "grocery demo catalogue");
 
         let (st, me, _) = call(&s.app, REMOTE, "GET", "/api/auth/me", Some(&a), None).await;
         assert_eq!((st, me["shop_name"].clone()), (StatusCode::OK, json!("Shop A")));

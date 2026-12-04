@@ -116,6 +116,9 @@ document.querySelector<HTMLFormElement>("#form-signup")!.addEventListener("submi
     "/api/auth/signup",
     {
       shop_name: v("#shop-name"),
+      shop_type: document.querySelector<HTMLSelectElement>("#shop-type")!.value,
+      address: v("#shop-address"),
+      gstin: v("#shop-gstin"),
       email: v("#signup-email"),
       password: v("#signup-password"),
       demo: document.querySelector<HTMLInputElement>("#demo")!.checked,

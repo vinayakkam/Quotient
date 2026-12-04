@@ -13,6 +13,7 @@ pub mod customer;
 pub mod dashboard;
 pub mod db;
 pub mod dbview;
+pub mod demo;
 pub mod doclayout;
 pub mod enquiry;
 pub mod followup;

@@ -12,7 +12,7 @@ use crate::parse::ParseError;
 /// Longest text accepted (about 15 pages).
 pub const MAX_INPUT: usize = 30_000;
 
-const SYSTEM: &str = r#"You convert a shop owner's data into a JSON import file for a hardware and building-materials shop in India.
+const SYSTEM: &str = r#"You convert a shop owner's data into a JSON import file for a small shop in India (hardware, kirana or grocery, electronics, stationery, pharmacy, clothing or similar).
 The input may be a price list, CSV or spreadsheet rows, a WhatsApp message or notes, in English, Hindi or Hinglish.
 Reply with only a JSON object of this exact shape:
 {"products": [{"name": string, "sku": string or null, "unit": string, "price": number, "gst": number, "stock": integer or null, "category": string, "hsn": string or null}],
@@ -22,7 +22,7 @@ Rules:
 - price is in rupees for one unit, before GST. If the text gives a price including GST, divide by (1 + gst/100) and round to 2 decimals.
 - gst is a percent (0, 5, 12, 18 or 28). If the text does not say, use 18.
 - unit is what one price buys: pcs, m, kg, litre, bag, coil, box, set, pair, tin. A pack priced as a whole (a 10 L paint tin, a 50 kg cement bag, a 90 m coil) is one unit (tin, bag, coil), with its size in the name, not litre, kg or m. Default pcs.
-- category is one lowercase word such as pipes, fittings, electrical, paint, tools, building, plumbing, sanitary, hardware. Default general.
+- category is one lowercase word that fits the shop, such as pipes, fittings, electrical, paint, tools, building, grocery, staples, snacks, beverages, phones, accessories, stationery, books, medicines, wellness, menswear, womenswear. Default general.
 - stock only if the text gives a quantity in stock; otherwise null. sku and hsn only if the text gives them; never invent them.
 - customers only for people or businesses the text names as customers, with phone numbers in international form (+91...) when given.
 - Never invent products, prices or customers that are not in the text. Use empty lists when there are none."#;
