@@ -2,6 +2,7 @@
 // category, name), restock, stock count, add product, and GST for a whole category.
 
 import "./theme.css";
+import "./theme";
 import { api, el, input, percentToBps, rupees, rupeesToPaise, say } from "./ui";
 
 type Product = {

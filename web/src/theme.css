@@ -1,81 +1,165 @@
-/* Shared look for every page. Colours are variables so light and dark themes both stay
-   readable; each page keeps only its own layout rules. */
+/* Quotient design tokens and components (docs/ui.md §2).
+   Monochrome: black, white and greys only. Status is shown with words, fill and
+   outline, never with colour. Pages use these variables and classes, never raw colours.
+   Theme: follows the system unless <html data-theme="light|dark"> is set (theme.ts). */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg: #ffffff;
-  --surface: #f7f7f7;
-  --text: #1a1a1a;
-  --muted: #595959;
-  --border: #d9d9d9;
-  --accent: #1f5fbf;
-  --accent-text: #ffffff;
-  --error: #bd0a0a;
-  --ok: #067429;
-  --warn-bg: #fff3cd;
-  --warn-text: #5c4400;
-  --ok-bg: #dff3e4;
-  --info-bg: #e3edff;
-  --bubble-in: #c6dcff;
-  --bubble-out: #ffffff;
+  --surface: #f5f5f5;
+  --text: #0a0a0a;
+  --muted: #5c5c5c;
+  --border: #d4d4d4;
+  --strong: #0a0a0a;
+  --on-strong: #ffffff;
+
+  --radius: 8px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  /* Older names still used by some pages; all map to the monochrome palette. */
+  --accent: var(--text);
+  --accent-text: var(--on-strong);
+  --error: var(--text);
+  --ok: var(--text);
+  --warn-bg: var(--strong);
+  --warn-text: var(--on-strong);
+  --ok-bg: var(--surface);
+  --info-bg: var(--surface);
+  --bubble-in: var(--strong);
+  --bubble-out: var(--bg);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #161616;
-    --surface: #222222;
-    --text: #ececec;
-    --muted: #a8a8a8;
-    --border: #3a3a3a;
-    --accent: #7fb0ff;
-    --accent-text: #0d1a2e;
-    --error: #ff8a8a;
-    --ok: #7bd88f;
-    --warn-bg: #4a3b00;
-    --warn-text: #ffe08a;
-    --ok-bg: #173d22;
-    --info-bg: #1c2f4f;
-    --bubble-in: #1f3a66;
-    --bubble-out: #2a2a2a;
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #000000;
+    --surface: #111111;
+    --text: #f5f5f5;
+    --muted: #a3a3a3;
+    --border: #2e2e2e;
+    --strong: #f5f5f5;
+    --on-strong: #0a0a0a;
   }
 }
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: #111111;
+  --text: #f5f5f5;
+  --muted: #a3a3a3;
+  --border: #2e2e2e;
+  --strong: #f5f5f5;
+  --on-strong: #0a0a0a;
+}
+
+/* ---- Base ---- */
 
 * { box-sizing: border-box; }
 
 body {
-  font-family: system-ui, sans-serif;
+  font-family: var(--font);
   margin: 0 auto;
-  padding: 16px;
+  padding: var(--space-4);
   max-width: 960px;
   color: var(--text);
   background: var(--bg);
   line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
 }
 
-a { color: var(--accent); }
+h1, h2, h3 { line-height: 1.2; letter-spacing: -0.01em; }
+h1 { font-size: 28px; margin: var(--space-5) 0 var(--space-3); }
+h2 { font-size: 20px; }
+h3 { font-size: 16px; }
 
-nav { display: flex; gap: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
-nav a { text-decoration: none; padding: 4px 0; }
-nav a[aria-current="page"] { font-weight: 700; border-bottom: 2px solid var(--accent); }
+a { color: var(--text); text-underline-offset: 3px; }
+code, pre { font-family: var(--mono); font-size: 0.92em; }
+hr { border: 0; border-top: 1px solid var(--border); }
 
-input, select, textarea, button { font: inherit; font-size: 15px; padding: 7px 10px; border-radius: 6px; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* ---- Navigation (until the app shell replaces it) ---- */
+
+nav { display: flex; flex-wrap: wrap; gap: var(--space-4); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
+nav a { text-decoration: none; padding: var(--space-1) 0; color: var(--muted); }
+nav a:hover { color: var(--text); }
+nav a[aria-current="page"] { color: var(--text); font-weight: 700; border-bottom: 2px solid var(--text); }
+
+/* ---- Forms ---- */
+
+input, select, textarea, button { font: inherit; font-size: 15px; padding: 8px 12px; border-radius: var(--radius); min-height: 40px; }
 input, select, textarea { color: var(--text); background: var(--bg); border: 1px solid var(--border); }
-button { color: var(--text); background: var(--surface); border: 1px solid var(--border); cursor: pointer; }
-button:hover { border-color: var(--accent); }
-button.primary { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 0.8; }
+input:hover, select:hover, textarea:hover { border-color: var(--muted); }
+
+button {
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--text);
+  cursor: pointer;
+  font-weight: 600;
+}
+button:hover { background: var(--surface); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+/* Primary: filled, with the 1px offset from the mockup. */
+button.primary { color: var(--on-strong); background: var(--strong); border-color: var(--strong); box-shadow: 2px 2px 0 var(--border); }
+button.primary:hover { opacity: 0.88; }
+button.ghost { border-color: transparent; background: transparent; }
+button.ghost:hover { background: var(--surface); }
+
+/* ---- Text and messages ---- */
 
 .meta { font-size: 13px; color: var(--muted); }
-.error { color: var(--error); }
-.ok { color: var(--ok); }
+.ok { color: var(--text); }
+/* Errors: no red. Bold, with a bar on the left. */
+.error { color: var(--text); font-weight: 700; }
+.error:not(:empty) { border-left: 3px solid var(--text); padding-left: var(--space-2); }
+.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.card { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 12px 0; background: var(--bg); }
+/* ---- Surfaces ---- */
+
+.card { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); margin: var(--space-3) 0; background: var(--bg); }
 
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
-th { color: var(--muted); font-weight: 600; }
+th, td { text-align: left; padding: var(--space-2); border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; }
+tbody tr:hover td { background: var(--surface); }
 
-.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface); }
-.badge.ok { background: var(--ok-bg); color: var(--ok); }
-.badge.warn { background: var(--warn-bg); color: var(--warn-text); }
-.badge.info { background: var(--info-bg); color: var(--accent); }
+/* ---- Badges: outline by default; `strong` (or legacy `warn`) is filled for states that
+   need action; `info` is dashed. The word always carries the meaning. ---- */
+
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.6;
+  border: 1px solid var(--text);
+  color: var(--text);
+  background: transparent;
+  white-space: nowrap;
+}
+.badge.strong, .badge.warn { background: var(--strong); color: var(--on-strong); border-color: var(--strong); }
+.badge.ok { border-color: var(--muted); color: var(--text); }
+.badge.info { border-style: dashed; }
+
+/* ---- Tabs ---- */
+
+.tabs { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--border); }
+.tabs button { border: 0; border-radius: 0; background: transparent; color: var(--muted); border-bottom: 2px solid transparent; }
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
+
+/* ---- Phones: 44px touch targets ---- */
+
+@media (max-width: 640px) {
+  input, select, textarea, button { min-height: 44px; font-size: 16px; }
+}

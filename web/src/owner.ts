@@ -2,6 +2,7 @@
 // All text is set with textContent, never innerHTML.
 
 import "./theme.css";
+import "./theme";
 import { authFetch } from "./auth";
 
 type Approval = {
