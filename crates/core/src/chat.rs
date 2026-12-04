@@ -1,7 +1,7 @@
 //! Customer chat thread: messages in from the customer, replies out from the shop.
 
 use serde::Serialize;
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 
@@ -11,7 +11,7 @@ pub enum Direction {
     Out,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct ChatMessage {
     pub id: i64,
     pub customer_id: i64,
@@ -37,7 +37,7 @@ pub async fn add_message(
         Direction::In => "in",
         Direction::Out => "out",
     };
-    sqlx::query_as(
+    crate::db::query_as(
         "INSERT INTO chat_messages (customer_id, direction, text, enquiry_id) VALUES (?, ?, ?, ?)
          RETURNING id, customer_id, direction, text, enquiry_id, pdf_url, upi_url, qr_url, created_at",
     )
@@ -65,7 +65,7 @@ pub async fn add_outbound(
     enquiry_id: Option<i64>,
     attachments: &Attachments,
 ) -> Result<ChatMessage, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "INSERT INTO chat_messages (customer_id, direction, text, enquiry_id, pdf_url, upi_url, qr_url)
          VALUES (?, 'out', ?, ?, ?, ?, ?)
          RETURNING id, customer_id, direction, text, enquiry_id, pdf_url, upi_url, qr_url, created_at",
@@ -85,7 +85,7 @@ pub async fn list_messages(
     pool: &SqlitePool,
     customer_id: i64,
 ) -> Result<Vec<ChatMessage>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT id, customer_id, direction, text, enquiry_id, pdf_url, upi_url, qr_url, created_at
          FROM chat_messages WHERE customer_id = ? ORDER BY id",
     )
@@ -95,7 +95,7 @@ pub async fn list_messages(
 }
 
 /// One customer's conversation, as listed on the dashboard.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct ThreadSummary {
     pub customer_id: i64,
     pub customer: String,
@@ -109,7 +109,7 @@ pub struct ThreadSummary {
 
 /// Conversations with the most recent message first, at most `limit` (1 to 50).
 pub async fn recent_threads(pool: &SqlitePool, limit: i64) -> Result<Vec<ThreadSummary>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT m.customer_id, c.name AS customer, c.phone, t.messages,
                 m.text AS last_text, m.direction AS last_direction, m.created_at AS last_at
          FROM (SELECT customer_id, MAX(id) AS last_id, COUNT(*) AS messages

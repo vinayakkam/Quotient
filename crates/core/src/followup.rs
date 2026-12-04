@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 use serde_json::json;
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 use crate::approval::{self, ActionType};
@@ -11,7 +11,7 @@ use crate::audit::{self, Actor};
 use crate::chat::{self, Attachments, ChatMessage};
 use crate::payment::{self, Payee};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct Followup {
     pub id: i64,
     pub order_id: i64,
@@ -28,7 +28,7 @@ pub async fn schedule_followup(
     order_id: i64,
     delay_minutes: i64,
 ) -> Result<Followup, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "INSERT INTO followups (order_id, due_at)
          VALUES (?, datetime('now', printf('%+d minutes', ?)))
          RETURNING id, order_id, due_at, status",
@@ -42,7 +42,7 @@ pub async fn schedule_followup(
 /// Give every open, unpaid order that has no follow-up yet one reminder, due
 /// `delay_minutes` after the order was created. Returns how many were scheduled.
 pub async fn schedule_unpaid(pool: &SqlitePool, delay_minutes: i64) -> Result<u64, DbError> {
-    let done = sqlx::query(
+    let done = crate::db::query(
         "INSERT INTO followups (order_id, due_at)
          SELECT o.id, datetime(o.created_at, printf('%+d minutes', ?))
          FROM orders o
@@ -64,7 +64,7 @@ pub enum Drafted {
     Cancelled { followup_id: i64 },
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(crate::db::FromRow)]
 struct Due {
     id: i64,
     order_id: i64,
@@ -86,7 +86,7 @@ pub async fn draft_due(pool: &SqlitePool) -> Result<Vec<Drafted>, DbError> {
 
 /// Draft the due follow-ups, or only follow-up `only` whatever its due time.
 async fn draft(pool: &SqlitePool, only: Option<i64>) -> Result<Vec<Drafted>, DbError> {
-    let due: Vec<Due> = sqlx::query_as(
+    let due: Vec<Due> = crate::db::query_as(
         "SELECT f.id, f.order_id, o.status AS order_status, o.payment_status,
                 q.id AS quote_id, q.enquiry_id, q.total_paise,
                 c.id AS customer_id, c.name AS customer_name
@@ -107,7 +107,7 @@ async fn draft(pool: &SqlitePool, only: Option<i64>) -> Result<Vec<Drafted>, DbE
     for d in due {
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let still_scheduled: Option<(i64,)> =
-            sqlx::query_as("SELECT id FROM followups WHERE id = ? AND status = 'scheduled'")
+            crate::db::query_as("SELECT id FROM followups WHERE id = ? AND status = 'scheduled'")
                 .bind(d.id)
                 .fetch_optional(&mut *tx)
                 .await?;
@@ -115,7 +115,7 @@ async fn draft(pool: &SqlitePool, only: Option<i64>) -> Result<Vec<Drafted>, DbE
             continue;
         }
         if d.payment_status == "paid" || d.order_status == "cancelled" {
-            sqlx::query("UPDATE followups SET status = 'cancelled' WHERE id = ?")
+            crate::db::query("UPDATE followups SET status = 'cancelled' WHERE id = ?")
                 .bind(d.id)
                 .execute(&mut *tx)
                 .await?;
@@ -146,7 +146,7 @@ async fn draft(pool: &SqlitePool, only: Option<i64>) -> Result<Vec<Drafted>, DbE
         let a =
             approval::request_approval_in(&mut tx, Actor::System, ActionType::Reminder, &payload)
                 .await?;
-        sqlx::query("UPDATE followups SET status = 'drafted' WHERE id = ?")
+        crate::db::query("UPDATE followups SET status = 'drafted' WHERE id = ?")
             .bind(d.id)
             .execute(&mut *tx)
             .await?;
@@ -193,7 +193,7 @@ pub async fn send_reminder(
         return Err(ReminderError::NotApprovedReminder(approval_id));
     }
     // Claim the follow-up first so a double click cannot send twice.
-    let claimed = sqlx::query("UPDATE followups SET status = 'sent' WHERE id = ? AND status = 'drafted'")
+    let claimed = crate::db::query("UPDATE followups SET status = 'sent' WHERE id = ? AND status = 'drafted'")
         .bind(followup_id)
         .execute(pool)
         .await?
@@ -216,7 +216,7 @@ pub async fn send_reminder(
         Ok(m) => m,
         Err(e) => {
             // Not sent after all: put the follow-up back so it can be retried.
-            sqlx::query("UPDATE followups SET status = 'drafted' WHERE id = ?")
+            crate::db::query("UPDATE followups SET status = 'drafted' WHERE id = ?")
                 .bind(followup_id)
                 .execute(pool)
                 .await?;
@@ -260,7 +260,7 @@ pub async fn remind_now(
     payee: Option<&Payee>,
 ) -> Result<ChatMessage, RemindError> {
     let (status, payment): (String, String) =
-        sqlx::query_as("SELECT status, payment_status FROM orders WHERE id = ?")
+        crate::db::query_as("SELECT status, payment_status FROM orders WHERE id = ?")
             .bind(order_id)
             .fetch_optional(pool)
             .await?
@@ -271,7 +271,7 @@ pub async fn remind_now(
     if status == "cancelled" {
         return Err(RemindError::Cancelled(order_id));
     }
-    let waiting: Option<(i64,)> = sqlx::query_as(
+    let waiting: Option<(i64,)> = crate::db::query_as(
         "SELECT id FROM approvals WHERE action_type = 'reminder' AND status = 'pending'
            AND json_extract(payload_json, '$.order_id') = ? ORDER BY id LIMIT 1",
     )
@@ -295,7 +295,7 @@ pub async fn remind_now(
 }
 
 pub async fn list_for_order(pool: &SqlitePool, order_id: i64) -> Result<Vec<Followup>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT id, order_id, due_at, status FROM followups WHERE order_id = ? ORDER BY id",
     )
     .bind(order_id)
@@ -327,7 +327,7 @@ pub(crate) mod tests {
         let (pool, order) = with_order("fu-schedule").await;
         let f = schedule_followup(&pool, order, 5).await.unwrap();
         assert_eq!((f.order_id, f.status.as_str()), (order, "scheduled"));
-        let (minutes,): (i64,) = sqlx::query_as(
+        let (minutes,): (i64,) = crate::db::query_as(
             "SELECT CAST(round((julianday(?) - julianday('now')) * 1440) AS INTEGER)",
         )
         .bind(&f.due_at)
@@ -349,7 +349,7 @@ pub(crate) mod tests {
         let line = LineInput { product_id: 7, qty: 1, unit_price_paise: None };
         let q = create_quote(&pool, 1, &[line]).await.unwrap();
         let paid = create_order(&pool, q.id).await.unwrap();
-        sqlx::query("UPDATE orders SET payment_status = 'paid' WHERE id = ?")
+        crate::db::query("UPDATE orders SET payment_status = 'paid' WHERE id = ?")
             .bind(paid.id)
             .execute(&pool)
             .await
@@ -424,7 +424,7 @@ pub(crate) mod tests {
     async fn due_followup_for_paid_order_is_cancelled() {
         let (pool, order) = with_order("fu-paid").await;
         schedule_followup(&pool, order, 0).await.unwrap();
-        sqlx::query("UPDATE orders SET payment_status = 'paid' WHERE id = ?")
+        crate::db::query("UPDATE orders SET payment_status = 'paid' WHERE id = ?")
             .bind(order)
             .execute(&pool)
             .await

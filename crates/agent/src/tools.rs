@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(names.len(), 5);
 
         let (count, total): (i64, i64) =
-            sqlx::query_as("SELECT COUNT(*), MAX(total_paise) FROM quotes WHERE enquiry_id = 1")
+            quotient_core::db::query_as("SELECT COUNT(*), MAX(total_paise) FROM quotes WHERE enquiry_id = 1")
                 .fetch_one(&pool)
                 .await
                 .unwrap();

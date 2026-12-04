@@ -5,7 +5,7 @@
 use qrcode::{QrCode, render::svg};
 use serde::Serialize;
 use serde_json::json;
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 use crate::audit::{self, Actor};
@@ -74,7 +74,7 @@ pub async fn create_payment_link(
     if !valid_vpa(&payee.vpa) {
         return Err(PaymentError::InvalidVpa(payee.vpa.clone()));
     }
-    let (quote_id, status, payment_status, total): (i64, String, String, i64) = sqlx::query_as(
+    let (quote_id, status, payment_status, total): (i64, String, String, i64) = crate::db::query_as(
         "SELECT o.quote_id, o.status, o.payment_status, q.total_paise
          FROM orders o JOIN quotes q ON q.id = o.quote_id WHERE o.id = ?",
     )
@@ -122,7 +122,7 @@ pub async fn mark_paid(
         return Err(PaymentError::BadReference);
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let (status, payment_status, enquiry_id, total): (String, String, i64, i64) = sqlx::query_as(
+    let (status, payment_status, enquiry_id, total): (String, String, i64, i64) = crate::db::query_as(
         "SELECT o.status, o.payment_status, q.enquiry_id, q.total_paise
          FROM orders o JOIN quotes q ON q.id = o.quote_id WHERE o.id = ?",
     )
@@ -137,7 +137,7 @@ pub async fn mark_paid(
         return Err(PaymentError::Cancelled(order_id));
     }
 
-    let order: Order = sqlx::query_as(
+    let order: Order = crate::db::query_as(
         "UPDATE orders SET payment_status = 'paid', status = 'confirmed', paid_at = datetime('now')
          WHERE id = ?
          RETURNING id, quote_id, status, payment_status, paid_at, created_at",
@@ -145,7 +145,7 @@ pub async fn mark_paid(
     .bind(order_id)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("UPDATE enquiries SET status = 'closed' WHERE id = ?")
+    crate::db::query("UPDATE enquiries SET status = 'closed' WHERE id = ?")
         .bind(enquiry_id)
         .execute(&mut *tx)
         .await?;
@@ -154,7 +154,7 @@ pub async fn mark_paid(
 
     // Paid: nobody should be chased any more. Close waiting follow-ups and withdraw
     // reminders still in the approval queue.
-    let followups = sqlx::query(
+    let followups = crate::db::query(
         "UPDATE followups SET status = 'cancelled'
          WHERE order_id = ? AND status IN ('scheduled', 'drafted')",
     )
@@ -162,7 +162,7 @@ pub async fn mark_paid(
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    let withdrawn: Vec<(i64,)> = sqlx::query_as(
+    let withdrawn: Vec<(i64,)> = crate::db::query_as(
         "UPDATE approvals
          SET status = 'rejected', owner_note = 'order paid', decided_at = datetime('now')
          WHERE action_type = 'reminder' AND status = 'pending'
@@ -184,7 +184,7 @@ pub async fn mark_paid(
 /// After payment: thank the customer in their chat with the tax invoice attached.
 /// The link is the owner path; a customer's link page rewrites it to their own.
 pub async fn send_receipt(pool: &SqlitePool, order_id: i64) -> Result<crate::chat::ChatMessage, DbError> {
-    let (customer_id, enquiry_id, total): (i64, i64, i64) = sqlx::query_as(
+    let (customer_id, enquiry_id, total): (i64, i64, i64) = crate::db::query_as(
         "SELECT e.customer_id, e.id, q.total_paise
          FROM orders o JOIN quotes q ON q.id = o.quote_id JOIN enquiries e ON e.id = q.enquiry_id
          WHERE o.id = ?",
@@ -258,13 +258,13 @@ mod tests {
             create_payment_link(&pool, 999, &payee()).await,
             Err(PaymentError::OrderNotFound(999))
         ));
-        sqlx::query("UPDATE orders SET status = 'cancelled' WHERE id = ?")
+        crate::db::query("UPDATE orders SET status = 'cancelled' WHERE id = ?")
             .bind(id)
             .execute(&pool)
             .await
             .unwrap();
         assert!(matches!(create_payment_link(&pool, id, &payee()).await, Err(PaymentError::Cancelled(_))));
-        sqlx::query("UPDATE orders SET payment_status = 'paid' WHERE id = ?")
+        crate::db::query("UPDATE orders SET payment_status = 'paid' WHERE id = ?")
             .bind(id)
             .execute(&pool)
             .await
@@ -278,7 +278,7 @@ mod tests {
         let o = mark_paid(&pool, id, Some(" 412345678901 ")).await.unwrap();
         assert_eq!((o.status.as_str(), o.payment_status.as_str()), ("confirmed", "paid"));
         assert!(o.paid_at.is_some());
-        let (enquiry,): (String,) = sqlx::query_as("SELECT status FROM enquiries WHERE id = 1")
+        let (enquiry,): (String,) = crate::db::query_as("SELECT status FROM enquiries WHERE id = 1")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -328,13 +328,13 @@ mod tests {
         let long = "x".repeat(65);
         assert!(matches!(mark_paid(&pool, id, Some(&long)).await, Err(PaymentError::BadReference)));
         assert!(matches!(mark_paid(&pool, id, Some("ref\n1")).await, Err(PaymentError::BadReference)));
-        sqlx::query("UPDATE orders SET status = 'cancelled' WHERE id = ?")
+        crate::db::query("UPDATE orders SET status = 'cancelled' WHERE id = ?")
             .bind(id)
             .execute(&pool)
             .await
             .unwrap();
         assert!(matches!(mark_paid(&pool, id, None).await, Err(PaymentError::Cancelled(_))));
-        let (paid,): (String,) = sqlx::query_as("SELECT payment_status FROM orders WHERE id = ?")
+        let (paid,): (String,) = crate::db::query_as("SELECT payment_status FROM orders WHERE id = ?")
             .bind(id)
             .fetch_one(&pool)
             .await

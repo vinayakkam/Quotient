@@ -1,7 +1,7 @@
 //! Quote PDF (docs/plan.md §2): an A4 quotation built from the stored quote, its
 //! enquiry's customer, the shop details and logo, in the shared layout of doclayout.rs.
 
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 use crate::doclayout::{col, header, inr, nice_date, notes, parties, table, totals};
@@ -10,7 +10,7 @@ use crate::settings::Shop;
 use crate::quote::QuoteLine;
 
 
-#[derive(sqlx::FromRow)]
+#[derive(crate::db::FromRow)]
 struct Row {
     lines_json: String,
     subtotal_paise: i64,
@@ -28,7 +28,7 @@ pub async fn quote_pdf(
     quote_id: i64,
     shop: &Shop,
 ) -> Result<Option<Vec<u8>>, DbError> {
-    let row: Option<Row> = sqlx::query_as(
+    let row: Option<Row> = crate::db::query_as(
         "SELECT q.lines_json, q.subtotal_paise, q.tax_paise, q.total_paise, q.created_at,
                 c.name, c.phone, c.gstin
          FROM quotes q

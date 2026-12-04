@@ -2,7 +2,7 @@
 //! panel. A stored value overrides the environment variable of the same meaning, so the
 //! server picks up changes without a restart or editing `.env`.
 
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::{DbError, payment::Payee};
 
@@ -112,7 +112,7 @@ pub async fn meta(pool: &SqlitePool) -> Result<Option<Meta>, DbError> {
 pub const DEFAULT_SHOP_NAME: &str = "Quotient Demo Store";
 
 pub async fn get_setting(pool: &SqlitePool, key: &str) -> Result<Option<String>, DbError> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT value FROM settings WHERE key = ?")
+    let row: Option<(String,)> = crate::db::query_as("SELECT value FROM settings WHERE key = ?")
         .bind(key)
         .fetch_optional(pool)
         .await?;
@@ -123,7 +123,7 @@ pub async fn get_setting(pool: &SqlitePool, key: &str) -> Result<Option<String>,
 pub async fn set_setting(pool: &SqlitePool, key: &str, value: Option<&str>) -> Result<(), DbError> {
     match value.map(str::trim).filter(|v| !v.is_empty()) {
         Some(v) => {
-            sqlx::query(
+            crate::db::query(
                 "INSERT INTO settings (key, value) VALUES (?, ?)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')",
             )
@@ -133,7 +133,7 @@ pub async fn set_setting(pool: &SqlitePool, key: &str, value: Option<&str>) -> R
             .await?;
         }
         None => {
-            sqlx::query("DELETE FROM settings WHERE key = ?")
+            crate::db::query("DELETE FROM settings WHERE key = ?")
                 .bind(key)
                 .execute(pool)
                 .await?;

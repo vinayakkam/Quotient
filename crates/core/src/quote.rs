@@ -1,7 +1,7 @@
 //! `create_quote`: draft a quotation with line items, GST and totals (docs/plan.md §3).
 
 use serde::{Deserialize, Serialize};
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 use crate::catalog::Product;
@@ -79,7 +79,7 @@ pub async fn create_quote(
     }
     let mut tx = pool.begin().await?;
 
-    let enquiry: Option<(i64,)> = sqlx::query_as("SELECT id FROM enquiries WHERE id = ?")
+    let enquiry: Option<(i64,)> = crate::db::query_as("SELECT id FROM enquiries WHERE id = ?")
         .bind(enquiry_id)
         .fetch_optional(&mut *tx)
         .await?;
@@ -97,7 +97,7 @@ pub async fn create_quote(
                 qty: line.qty,
             });
         }
-        let p: Product = sqlx::query_as("SELECT * FROM products WHERE id = ?")
+        let p: Product = crate::db::query_as("SELECT * FROM products WHERE id = ?")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?
@@ -133,7 +133,7 @@ pub async fn create_quote(
     let total = subtotal.checked_add(tax).ok_or(QuoteError::Overflow(0))?;
 
     let lines_json = serde_json::to_string(&priced).expect("QuoteLine serializes");
-    let (id, status): (i64, String) = sqlx::query_as(
+    let (id, status): (i64, String) = crate::db::query_as(
         "INSERT INTO quotes (enquiry_id, lines_json, subtotal_paise, tax_paise, total_paise)
          VALUES (?, ?, ?, ?, ?) RETURNING id, status",
     )
@@ -159,7 +159,7 @@ pub async fn create_quote(
 
 /// All quotes for an enquiry, oldest first (later ones supersede earlier ones).
 pub async fn quotes_for_enquiry(pool: &SqlitePool, enquiry_id: i64) -> Result<Vec<Quote>, DbError> {
-    let rows: Vec<(i64, String, i64, i64, i64, String)> = sqlx::query_as(
+    let rows: Vec<(i64, String, i64, i64, i64, String)> = crate::db::query_as(
         "SELECT id, lines_json, subtotal_paise, tax_paise, total_paise, status
          FROM quotes WHERE enquiry_id = ? ORDER BY id",
     )
@@ -185,7 +185,7 @@ pub async fn quotes_for_enquiry(pool: &SqlitePool, enquiry_id: i64) -> Result<Ve
 
 /// One quote by id.
 pub async fn get_quote(pool: &SqlitePool, id: i64) -> Result<Option<Quote>, DbError> {
-    let row: Option<(i64,)> = sqlx::query_as("SELECT enquiry_id FROM quotes WHERE id = ?")
+    let row: Option<(i64,)> = crate::db::query_as("SELECT enquiry_id FROM quotes WHERE id = ?")
         .bind(id)
         .fetch_optional(pool)
         .await?;
@@ -205,7 +205,7 @@ pub async fn pending_demand(
     product_id: i64,
     exclude_quote_id: i64,
 ) -> Result<i64, DbError> {
-    let rows: Vec<(String,)> = sqlx::query_as(
+    let rows: Vec<(String,)> = crate::db::query_as(
         "SELECT lines_json FROM quotes
          WHERE status IN ('draft', 'pending_approval') AND id != ?",
     )
@@ -223,7 +223,7 @@ pub async fn pending_demand(
 
 /// Current status of a quote, or `None` if it does not exist.
 pub async fn quote_status(pool: &SqlitePool, id: i64) -> Result<Option<String>, DbError> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT status FROM quotes WHERE id = ?")
+    let row: Option<(String,)> = crate::db::query_as("SELECT status FROM quotes WHERE id = ?")
         .bind(id)
         .fetch_optional(pool)
         .await?;
@@ -233,7 +233,7 @@ pub async fn quote_status(pool: &SqlitePool, id: i64) -> Result<Option<String>, 
 /// Move a quote to `status` (a schema CHECK value: draft, pending_approval, approved, sent,
 /// rejected, superseded). Returns false if the quote does not exist.
 pub async fn set_quote_status(pool: &SqlitePool, id: i64, status: &str) -> Result<bool, DbError> {
-    let done = sqlx::query("UPDATE quotes SET status = ? WHERE id = ?")
+    let done = crate::db::query("UPDATE quotes SET status = ? WHERE id = ?")
         .bind(status)
         .bind(id)
         .execute(pool)
@@ -287,7 +287,7 @@ mod tests {
         assert_eq!(q.status, "draft");
 
         let (json, total): (String, i64) =
-            sqlx::query_as("SELECT lines_json, total_paise FROM quotes WHERE id = ?")
+            crate::db::query_as("SELECT lines_json, total_paise FROM quotes WHERE id = ?")
                 .bind(q.id)
                 .fetch_one(&pool)
                 .await
@@ -359,7 +359,7 @@ mod tests {
         assert!(matches!(bad[4], QuoteError::BadPrice { price: -1, .. }));
         assert!(matches!(bad[5], QuoteError::Overflow(1)));
 
-        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM quotes")
+        let (n,): (i64,) = crate::db::query_as("SELECT COUNT(*) FROM quotes")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -375,7 +375,7 @@ mod tests {
                 .await
                 .unwrap()
         );
-        let (status,): (String,) = sqlx::query_as("SELECT status FROM quotes WHERE id = ?")
+        let (status,): (String,) = crate::db::query_as("SELECT status FROM quotes WHERE id = ?")
             .bind(q.id)
             .fetch_one(&pool)
             .await

@@ -1,11 +1,11 @@
 //! Shop customers.
 
 use serde::Serialize;
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct Customer {
     pub id: i64,
     pub name: String,
@@ -19,13 +19,13 @@ pub struct Customer {
 }
 
 pub async fn list_customers(pool: &SqlitePool) -> Result<Vec<Customer>, DbError> {
-    sqlx::query_as("SELECT id, name, phone, notes, gstin, link_token FROM customers ORDER BY id")
+    crate::db::query_as("SELECT id, name, phone, notes, gstin, link_token FROM customers ORDER BY id")
         .fetch_all(pool)
         .await
 }
 
 pub async fn get_customer(pool: &SqlitePool, id: i64) -> Result<Option<Customer>, DbError> {
-    sqlx::query_as("SELECT id, name, phone, notes, gstin, link_token FROM customers WHERE id = ?")
+    crate::db::query_as("SELECT id, name, phone, notes, gstin, link_token FROM customers WHERE id = ?")
         .bind(id)
         .fetch_optional(pool)
         .await
@@ -34,7 +34,7 @@ pub async fn get_customer(pool: &SqlitePool, id: i64) -> Result<Option<Customer>
 /// Set or clear (`None`) a customer's GSTIN. The caller validates it first.
 /// Returns false if there is no such customer.
 pub async fn set_gstin(pool: &SqlitePool, id: i64, gstin: Option<&str>) -> Result<bool, DbError> {
-    let done = sqlx::query("UPDATE customers SET gstin = ? WHERE id = ?")
+    let done = crate::db::query("UPDATE customers SET gstin = ? WHERE id = ?")
         .bind(gstin)
         .bind(id)
         .execute(pool)
@@ -48,7 +48,7 @@ const MIN_TOKEN_LEN: usize = 32;
 /// Give the customer a new chat link token, replacing (and so revoking) any old one.
 /// 24 random bytes from SQLite's randomness source, hex encoded. `None` if no such customer.
 pub async fn new_link(pool: &SqlitePool, id: i64) -> Result<Option<String>, DbError> {
-    let row: Option<(String,)> = sqlx::query_as(
+    let row: Option<(String,)> = crate::db::query_as(
         "UPDATE customers SET link_token = lower(hex(randomblob(24))) WHERE id = ?
          RETURNING link_token",
     )
@@ -60,7 +60,7 @@ pub async fn new_link(pool: &SqlitePool, id: i64) -> Result<Option<String>, DbEr
 
 /// Turn the customer's chat link off. Returns false if there is no such customer.
 pub async fn revoke_link(pool: &SqlitePool, id: i64) -> Result<bool, DbError> {
-    let done = sqlx::query("UPDATE customers SET link_token = NULL WHERE id = ?")
+    let done = crate::db::query("UPDATE customers SET link_token = NULL WHERE id = ?")
         .bind(id)
         .execute(pool)
         .await?;
@@ -72,7 +72,7 @@ pub async fn by_link(pool: &SqlitePool, token: &str) -> Result<Option<Customer>,
     if token.len() < MIN_TOKEN_LEN || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Ok(None);
     }
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT id, name, phone, notes, gstin, link_token FROM customers WHERE link_token = ?",
     )
     .bind(token)
@@ -82,7 +82,7 @@ pub async fn by_link(pool: &SqlitePool, token: &str) -> Result<Option<Customer>,
 
 /// The customer a quote was made for.
 pub async fn of_quote(pool: &SqlitePool, quote_id: i64) -> Result<Option<i64>, DbError> {
-    let row: Option<(i64,)> = sqlx::query_as(
+    let row: Option<(i64,)> = crate::db::query_as(
         "SELECT e.customer_id FROM quotes q JOIN enquiries e ON e.id = q.enquiry_id WHERE q.id = ?",
     )
     .bind(quote_id)
@@ -93,7 +93,7 @@ pub async fn of_quote(pool: &SqlitePool, quote_id: i64) -> Result<Option<i64>, D
 
 /// The customer an order belongs to.
 pub async fn of_order(pool: &SqlitePool, order_id: i64) -> Result<Option<i64>, DbError> {
-    let row: Option<(i64,)> = sqlx::query_as(
+    let row: Option<(i64,)> = crate::db::query_as(
         "SELECT e.customer_id FROM orders o JOIN quotes q ON q.id = o.quote_id
          JOIN enquiries e ON e.id = q.enquiry_id WHERE o.id = ?",
     )
@@ -127,7 +127,7 @@ pub async fn find_or_create_by_phone(
         return Ok(None);
     };
     let existing: Option<Customer> =
-        sqlx::query_as("SELECT id, name, phone, notes, gstin, link_token FROM customers WHERE phone = ?")
+        crate::db::query_as("SELECT id, name, phone, notes, gstin, link_token FROM customers WHERE phone = ?")
             .bind(&phone)
             .fetch_optional(pool)
             .await?;
@@ -138,7 +138,7 @@ pub async fn find_or_create_by_phone(
         .map(str::trim)
         .filter(|n| !n.is_empty())
         .unwrap_or(&phone);
-    let created: Customer = sqlx::query_as(
+    let created: Customer = crate::db::query_as(
         "INSERT INTO customers (name, phone, notes) VALUES (?, ?, 'Added from chat')
          ON CONFLICT(phone) DO UPDATE SET phone = excluded.phone
          RETURNING id, name, phone, notes, gstin, link_token",
@@ -152,7 +152,7 @@ pub async fn find_or_create_by_phone(
 
 /// A new customer with only a name: a walk-in who left no phone number.
 pub async fn create_walk_in(pool: &SqlitePool, name: &str) -> Result<Customer, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "INSERT INTO customers (name, notes) VALUES (?, 'Walk-in, added by the owner')
          RETURNING id, name, phone, notes, gstin, link_token",
     )
@@ -163,7 +163,7 @@ pub async fn create_walk_in(pool: &SqlitePool, name: &str) -> Result<Customer, D
 
 /// A customer with their totals, for the owner's customer list. `has_link` says whether
 /// a chat link is active; the token itself is not included.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct CustomerStats {
     pub id: i64,
     pub name: String,
@@ -180,7 +180,7 @@ pub struct CustomerStats {
 
 /// Every customer with totals, most recently active first.
 pub async fn list_with_stats(pool: &SqlitePool) -> Result<Vec<CustomerStats>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT c.id, c.name, c.phone, c.gstin, c.link_token IS NOT NULL AS has_link,
                 (SELECT COUNT(*) FROM enquiries e WHERE e.customer_id = c.id) AS enquiries,
                 COUNT(o.id) AS orders,
@@ -203,7 +203,7 @@ pub async fn list_with_stats(pool: &SqlitePool) -> Result<Vec<CustomerStats>, Db
 }
 
 /// One line of a customer's history: an enquiry, its latest quote and the order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct HistoryLine {
     pub enquiry_id: i64,
     pub raw_text: String,
@@ -219,7 +219,7 @@ pub struct HistoryLine {
 
 /// A customer's enquiries, newest first, each with its latest quote and order.
 pub async fn history(pool: &SqlitePool, customer_id: i64) -> Result<Vec<HistoryLine>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT e.id AS enquiry_id, e.raw_text, e.status AS enquiry_status, e.created_at,
                 q.id AS quote_id, q.total_paise, q.status AS quote_status,
                 o.id AS order_id, o.payment_status, o.paid_at

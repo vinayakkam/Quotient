@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::sqlite::{SqliteConnection, SqlitePool};
+use crate::db::{SqliteConnection, SqlitePool};
 
 use crate::DbError;
 use crate::audit::{self, Actor};
@@ -75,7 +75,7 @@ pub enum ApprovalError {
     Db(#[from] DbError),
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(crate::db::FromRow)]
 struct Row {
     id: i64,
     action_type: String,
@@ -127,7 +127,7 @@ pub async fn request_approval_in(
     action_type: ActionType,
     payload: &Value,
 ) -> Result<Approval, DbError> {
-    let row: Row = sqlx::query_as(concat!(
+    let row: Row = crate::db::query_as(concat!(
         "INSERT INTO approvals (action_type, payload_json) VALUES (?, ?) RETURNING ",
         columns!()
     ))
@@ -142,7 +142,7 @@ pub async fn request_approval_in(
 
 /// Pending approvals, oldest first.
 pub async fn list_pending(pool: &SqlitePool) -> Result<Vec<Approval>, DbError> {
-    let rows: Vec<Row> = sqlx::query_as(concat!(
+    let rows: Vec<Row> = crate::db::query_as(concat!(
         "SELECT ",
         columns!(),
         " FROM approvals WHERE status = 'pending' ORDER BY id"
@@ -163,7 +163,7 @@ pub struct PendingApproval {
 /// The customer an approval's payload is about: named directly, or found through its
 /// enquiry, or through its order's quote.
 async fn payload_customer(pool: &SqlitePool, payload: &Value) -> Result<Option<String>, DbError> {
-    let row: Option<(Option<String>,)> = sqlx::query_as(
+    let row: Option<(Option<String>,)> = crate::db::query_as(
         "SELECT COALESCE(
             (SELECT name FROM customers WHERE id = ?1),
             (SELECT c.name FROM enquiries e JOIN customers c ON c.id = e.customer_id WHERE e.id = ?2),
@@ -185,7 +185,7 @@ pub async fn list_decided_with_customer(
     pool: &SqlitePool,
     limit: i64,
 ) -> Result<Vec<PendingApproval>, DbError> {
-    let rows: Vec<Row> = sqlx::query_as(concat!(
+    let rows: Vec<Row> = crate::db::query_as(concat!(
         "SELECT ",
         columns!(),
         " FROM approvals WHERE status != 'pending' ORDER BY decided_at DESC, id DESC LIMIT ?"
@@ -213,7 +213,7 @@ pub async fn list_pending_with_customer(pool: &SqlitePool) -> Result<Vec<Pending
 }
 
 pub async fn get_approval(pool: &SqlitePool, id: i64) -> Result<Option<Approval>, DbError> {
-    let row: Option<Row> = sqlx::query_as(concat!(
+    let row: Option<Row> = crate::db::query_as(concat!(
         "SELECT ",
         columns!(),
         " FROM approvals WHERE id = ?"
@@ -254,7 +254,7 @@ pub async fn decide(
     // IMMEDIATE takes the write lock now, so the read below and the update cannot
     // interleave with another decision on the same approval.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let current: Row = sqlx::query_as(concat!(
+    let current: Row = crate::db::query_as(concat!(
         "SELECT ",
         columns!(),
         " FROM approvals WHERE id = ?"
@@ -271,7 +271,7 @@ pub async fn decide(
     }
     let before: Approval = current.into();
 
-    let a: Approval = sqlx::query_as::<_, Row>(concat!(
+    let a: Approval = crate::db::query_as::<Row>(concat!(
         "UPDATE approvals
          SET status = ?, payload_json = COALESCE(json_patch(payload_json, ?), payload_json), owner_note = ?,
              decided_at = datetime('now')
@@ -310,7 +310,7 @@ pub async fn decide(
         && a.action_type == "reminder"
         && let Some(followup_id) = a.payload["followup_id"].as_i64()
     {
-        sqlx::query("UPDATE followups SET status = 'cancelled' WHERE id = ?")
+        crate::db::query("UPDATE followups SET status = 'cancelled' WHERE id = ?")
             .bind(followup_id)
             .execute(&mut *tx)
             .await?;
@@ -386,7 +386,7 @@ mod tests {
             Some(6)
         );
         let (order_status,): (String,) =
-            sqlx::query_as("SELECT status FROM orders WHERE quote_id = ?")
+            crate::db::query_as("SELECT status FROM orders WHERE quote_id = ?")
                 .bind(q)
                 .fetch_one(&pool)
                 .await

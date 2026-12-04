@@ -3,7 +3,7 @@
 //! and only PNG, JPEG and WebP are accepted (no SVG: it can carry scripts).
 
 use serde::Serialize;
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 
@@ -24,7 +24,7 @@ pub enum ImageError {
     Db(#[from] DbError),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct ImageInfo {
     pub product_id: i64,
     pub content_type: String,
@@ -53,14 +53,14 @@ pub async fn set(pool: &SqlitePool, product_id: i64, bytes: &[u8]) -> Result<Ima
         return Err(ImageError::TooLarge);
     }
     let content_type = sniff(bytes).ok_or(ImageError::UnsupportedType)?;
-    let (exists,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM products WHERE id = ?")
+    let (exists,): (i64,) = crate::db::query_as("SELECT COUNT(*) FROM products WHERE id = ?")
         .bind(product_id)
         .fetch_one(pool)
         .await?;
     if exists == 0 {
         return Err(ImageError::NoProduct(product_id));
     }
-    Ok(sqlx::query_as(
+    Ok(crate::db::query_as(
         "INSERT INTO product_images (product_id, content_type, bytes) VALUES (?, ?, ?)
          ON CONFLICT(product_id) DO UPDATE SET content_type = excluded.content_type,
              bytes = excluded.bytes, updated_at = datetime('now')
@@ -75,7 +75,7 @@ pub async fn set(pool: &SqlitePool, product_id: i64, bytes: &[u8]) -> Result<Ima
 
 /// The photo's type and bytes.
 pub async fn get(pool: &SqlitePool, product_id: i64) -> Result<Option<(String, Vec<u8>)>, DbError> {
-    sqlx::query_as("SELECT content_type, bytes FROM product_images WHERE product_id = ?")
+    crate::db::query_as("SELECT content_type, bytes FROM product_images WHERE product_id = ?")
         .bind(product_id)
         .fetch_optional(pool)
         .await
@@ -83,7 +83,7 @@ pub async fn get(pool: &SqlitePool, product_id: i64) -> Result<Option<(String, V
 
 /// Remove the photo. Returns false if there was none.
 pub async fn delete(pool: &SqlitePool, product_id: i64) -> Result<bool, DbError> {
-    let done = sqlx::query("DELETE FROM product_images WHERE product_id = ?")
+    let done = crate::db::query("DELETE FROM product_images WHERE product_id = ?")
         .bind(product_id)
         .execute(pool)
         .await?;
@@ -92,7 +92,7 @@ pub async fn delete(pool: &SqlitePool, product_id: i64) -> Result<bool, DbError>
 
 /// Which products have a photo, so a list page can show them without one call each.
 pub async fn list(pool: &SqlitePool) -> Result<Vec<ImageInfo>, DbError> {
-    sqlx::query_as("SELECT product_id, content_type, updated_at FROM product_images ORDER BY product_id")
+    crate::db::query_as("SELECT product_id, content_type, updated_at FROM product_images ORDER BY product_id")
         .fetch_all(pool)
         .await
 }

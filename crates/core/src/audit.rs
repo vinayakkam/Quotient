@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{Executor, Sqlite, sqlite::SqlitePool};
+use crate::db::{Executor, SqlitePool};
 
 use crate::DbError;
 
@@ -46,9 +46,9 @@ pub async fn record<'e, E>(
     details: &Value,
 ) -> Result<(), DbError>
 where
-    E: Executor<'e, Database = Sqlite>,
+    E: Executor<'e>,
 {
-    sqlx::query("INSERT INTO audit_log (actor, action, details_json) VALUES (?, ?, ?)")
+    crate::db::query("INSERT INTO audit_log (actor, action, details_json) VALUES (?, ?, ?)")
         .bind(actor.as_str())
         .bind(action)
         .bind(details.to_string())
@@ -60,7 +60,7 @@ where
 /// Everything that happened to one enquiry, oldest first: entries naming the enquiry and
 /// entries for approvals filed for it (requests, decisions, follow-ups).
 pub async fn for_enquiry(pool: &SqlitePool, enquiry_id: i64) -> Result<Vec<AuditEntry>, DbError> {
-    let rows: Vec<(i64, String, String, String, String)> = sqlx::query_as(
+    let rows: Vec<(i64, String, String, String, String)> = crate::db::query_as(
         "SELECT id, actor, action, details_json, created_at FROM audit_log
          WHERE json_extract(details_json, '$.enquiry_id') = ?1
             OR json_extract(details_json, '$.approval_id') IN
@@ -102,7 +102,7 @@ pub struct Filter {
 /// Newest first, filtered. The action group is matched with `substr`, not `LIKE`,
 /// so `%` or `_` in the filter are plain characters.
 pub async fn search(pool: &SqlitePool, f: &Filter) -> Result<Vec<AuditEntry>, DbError> {
-    let rows: Vec<(i64, String, String, String, String)> = sqlx::query_as(
+    let rows: Vec<(i64, String, String, String, String)> = crate::db::query_as(
         "SELECT id, actor, action, details_json, created_at FROM audit_log
          WHERE (?1 IS NULL OR actor = ?1)
            AND (?2 IS NULL OR action = ?2
@@ -131,7 +131,7 @@ pub async fn search(pool: &SqlitePool, f: &Filter) -> Result<Vec<AuditEntry>, Db
 
 /// Every action in the log with how many times it happened, for the filter list.
 pub async fn action_counts(pool: &SqlitePool) -> Result<Vec<(String, i64)>, DbError> {
-    sqlx::query_as("SELECT action, COUNT(*) FROM audit_log GROUP BY action ORDER BY action")
+    crate::db::query_as("SELECT action, COUNT(*) FROM audit_log GROUP BY action ORDER BY action")
         .fetch_all(pool)
         .await
 }

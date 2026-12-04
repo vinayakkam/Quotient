@@ -2,7 +2,7 @@
 //! embeds JPEG directly, so no image library is needed. The settings page converts any
 //! picture to JPEG before upload.
 
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 use crate::pdfdoc::Jpeg;
@@ -26,7 +26,7 @@ pub async fn set(pool: &SqlitePool, bytes: &[u8]) -> Result<(u32, u32), LogoErro
         return Err(LogoError::TooLarge);
     }
     let jpeg = Jpeg::parse(bytes.to_vec()).ok_or(LogoError::NotJpeg)?;
-    sqlx::query(
+    crate::db::query(
         "INSERT INTO shop_logo (id, bytes) VALUES (1, ?)
          ON CONFLICT(id) DO UPDATE SET bytes = excluded.bytes, updated_at = datetime('now')",
     )
@@ -37,7 +37,7 @@ pub async fn set(pool: &SqlitePool, bytes: &[u8]) -> Result<(u32, u32), LogoErro
 }
 
 pub async fn get(pool: &SqlitePool) -> Result<Option<Jpeg>, DbError> {
-    let row: Option<(Vec<u8>,)> = sqlx::query_as("SELECT bytes FROM shop_logo WHERE id = 1")
+    let row: Option<(Vec<u8>,)> = crate::db::query_as("SELECT bytes FROM shop_logo WHERE id = 1")
         .fetch_optional(pool)
         .await?;
     Ok(row.and_then(|(b,)| Jpeg::parse(b)))
@@ -45,14 +45,14 @@ pub async fn get(pool: &SqlitePool) -> Result<Option<Jpeg>, DbError> {
 
 /// When the logo last changed, for cache busting; `None` without a logo.
 pub async fn version(pool: &SqlitePool) -> Result<Option<String>, DbError> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT updated_at FROM shop_logo WHERE id = 1")
+    let row: Option<(String,)> = crate::db::query_as("SELECT updated_at FROM shop_logo WHERE id = 1")
         .fetch_optional(pool)
         .await?;
     Ok(row.map(|(v,)| v))
 }
 
 pub async fn delete(pool: &SqlitePool) -> Result<bool, DbError> {
-    let done = sqlx::query("DELETE FROM shop_logo WHERE id = 1").execute(pool).await?;
+    let done = crate::db::query("DELETE FROM shop_logo WHERE id = 1").execute(pool).await?;
     Ok(done.rows_affected() == 1)
 }
 
