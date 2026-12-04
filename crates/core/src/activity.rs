@@ -52,8 +52,10 @@ pub fn rupees(paise: i64) -> String {
     format!("{sign}Rs {grouped}.{:02}", p % 100)
 }
 
+/// An id from the entry, or from the approval payload it carries (approval decisions keep
+/// their order, quote and enquiry ids there).
 fn id(d: &Value, key: &str) -> Option<i64> {
-    d[key].as_i64()
+    d[key].as_i64().or_else(|| d["payload"][key].as_i64())
 }
 
 fn action_noun(action_type: &str) -> &'static str {
@@ -83,6 +85,7 @@ fn describe(action: &str, d: &Value) -> Option<(String, String)> {
             "Quote approved".into(),
             join(vec![order, d["order_id"].is_i64().then(|| "payment pending".into())]),
         ),
+        "approval.approved" if d["action_type"] == "reminder" => ("Payment reminder approved".into(), join(vec![order])),
         "approval.approved" => (format!("{} approved", capitalise(noun)), join(vec![order])),
         "approval.edited" => (
             format!("{} edited by owner", capitalise(noun)),
@@ -169,11 +172,22 @@ pub async fn activity(
     let limit = limit.clamp(1, 100);
     let sql = format!(
         "SELECT a.id, a.created_at, a.actor, a.action, a.details_json,
-                COALESCE(c.name, ce.name) AS customer
+                COALESCE(c.name, ce.name, co.name) AS customer
          FROM audit_log a
-         LEFT JOIN customers c ON c.id = json_extract(a.details_json, '$.customer_id')
-         LEFT JOIN enquiries e ON e.id = json_extract(a.details_json, '$.enquiry_id')
+         LEFT JOIN customers c ON c.id = COALESCE(json_extract(a.details_json, '$.customer_id'),
+                                                  json_extract(a.details_json, '$.payload.customer_id'))
+         -- Approval requests log only the approval id; its payload names the enquiry.
+         LEFT JOIN approvals ap ON ap.id = json_extract(a.details_json, '$.approval_id')
+         LEFT JOIN enquiries e ON e.id = COALESCE(json_extract(a.details_json, '$.enquiry_id'),
+                                                  json_extract(a.details_json, '$.payload.enquiry_id'),
+                                                  json_extract(ap.payload_json, '$.enquiry_id'))
          LEFT JOIN customers ce ON ce.id = e.customer_id
+         -- Order events: the customer is the one whose enquiry the order's quote answered.
+         LEFT JOIN orders o ON o.id = COALESCE(json_extract(a.details_json, '$.order_id'),
+                                               json_extract(a.details_json, '$.payload.order_id'))
+         LEFT JOIN quotes oq ON oq.id = o.quote_id
+         LEFT JOIN enquiries oe ON oe.id = oq.enquiry_id
+         LEFT JOIN customers co ON co.id = oe.customer_id
          WHERE a.action IN ({SHOWN})
            AND NOT (a.action = 'chat.sent' AND json_extract(a.details_json, '$.quote_id') IS NULL)
            -- A reminder appears as \"Reminder drafted\"; its approval request would repeat it.
@@ -268,6 +282,32 @@ mod tests {
         let first = activity(&pool, 2, None).await.unwrap();
         let next = activity(&pool, 2, Some(first[1].id)).await.unwrap();
         assert_eq!(next.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(), ["Quote sent to customer", "Quote approved"]);
+    }
+
+    #[tokio::test]
+    async fn order_and_payload_events_find_the_customer() {
+        let pool = db("order").await;
+        // An order for seed enquiry 4 (Shree Ganesh Builders).
+        let line = crate::quote::LineInput { product_id: 7, qty: 1, unit_price_paise: None };
+        let q = crate::quote::create_quote(&pool, 4, &[line]).await.unwrap();
+        let o = crate::order::create_order(&pool, q.id).await.unwrap();
+        record(&pool, Actor::Owner, "order.paid", &json!({ "order_id": o.id, "amount_paise": 944 })).await.unwrap();
+        // A reminder approval: ids only inside the payload.
+        let payload = json!({ "order_id": o.id, "customer_id": 4 });
+        record(&pool, Actor::Owner, "approval.approved", &json!({ "approval_id": 9, "action_type": "reminder", "payload": payload })).await.unwrap();
+
+        // A quote approval request: only the approval id is logged.
+        let a = crate::approval::request_approval(&pool, crate::approval::ActionType::SendQuote, &json!({ "enquiry_id": 4, "quote_id": q.id }))
+            .await
+            .unwrap();
+        let feed = activity(&pool, 10, None).await.unwrap();
+        assert_eq!((feed[0].title.as_str(), feed[0].approval_id), ("Quote waiting for approval", Some(a.id)));
+        assert_eq!(feed[0].customer.as_deref(), Some("Shree Ganesh Builders"), "through the approval");
+        let feed = &feed[1..];
+        let o_ref = format!("Order #{}", o.id);
+        assert_eq!((feed[0].title.as_str(), feed[0].detail.as_str()), ("Payment reminder approved", o_ref.as_str()));
+        assert_eq!((feed[0].order_id, feed[0].customer.as_deref()), (Some(o.id), Some("Shree Ganesh Builders")));
+        assert_eq!(feed[1].customer.as_deref(), Some("Shree Ganesh Builders"), "through the order");
     }
 
     #[tokio::test]
