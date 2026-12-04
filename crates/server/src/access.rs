@@ -24,10 +24,21 @@ const PROXY_HEADERS: [&str; 6] = [
     "ngrok-trace-id",
 ];
 
-/// True for a request made directly on this machine, not relayed by a proxy or tunnel.
+/// True for a request made directly on this machine, not relayed by a proxy or tunnel:
+/// loopback peer, no proxy headers, and a `Host` naming this machine (a tunnel that
+/// strips proxy headers still arrives with its public host name).
 pub fn is_direct_local(peer: Option<SocketAddr>, headers: &HeaderMap) -> bool {
+    let host_is_local = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_none_or(|h| is_loopback_name(&host_name(h)));
     peer.is_some_and(|p| p.ip().is_loopback())
         && !PROXY_HEADERS.iter().any(|h| headers.contains_key(*h))
+        && host_is_local
+}
+
+fn is_loopback_name(name: &str) -> bool {
+    matches!(name, "localhost" | "127.0.0.1" | "::1")
 }
 
 /// Routes anyone may call: the health check, and Twilio's webhook (it checks Twilio's
@@ -140,7 +151,7 @@ pub async fn check_host(State(hosts): State<Hosts>, req: Request, next: Next) ->
         return next.run(req).await;
     };
     let name = host_name(given);
-    let allowed = matches!(name.as_str(), "localhost" | "127.0.0.1" | "::1")
+    let allowed = is_loopback_name(&name)
         || hosts.extra.contains(&name)
         || matches!(
             quotient_core::settings::lookup(
@@ -284,5 +295,8 @@ mod tests {
         for h in PROXY_HEADERS {
             assert!(!is_direct_local(Some(local), &headers(&[(h, "203.0.113.9")])), "{h}");
         }
+        // A tunnel that strips proxy headers still carries its public Host.
+        assert!(!is_direct_local(Some(local), &headers(&[("host", "abc.ngrok.app")])));
+        assert!(is_direct_local(Some(local), &headers(&[("host", "localhost:5173")])));
     }
 }
