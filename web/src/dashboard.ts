@@ -6,7 +6,8 @@ import "./theme.css";
 import "./theme";
 import "./shell";
 import { newEnquiryButton } from "./new-enquiry";
-import { ago, api, el, rupees, say } from "./ui";
+import { cachedApi, markStale } from "./offline";
+import { ago, el, rupees, say } from "./ui";
 
 type Kpi = { today: number; yesterday: number; change_pct: number | null };
 type Dashboard = {
@@ -120,7 +121,7 @@ async function renderChat(threads: Thread[]) {
     chatEl.replaceChildren(el("p", "empty", "No conversations yet."));
     return;
   }
-  const messages = await api<Message[]>(`/api/chat/${latest.customer_id}`);
+  const { data: messages } = await cachedApi<Message[]>(`/api/chat/${latest.customer_id}`);
   const head = el("div", "item");
   head.append(el("div", "who", latest.customer), el("div", "meta side", `${latest.messages} messages · ${ago(latest.last_at)}`));
   chatEl.replaceChildren(
@@ -152,18 +153,24 @@ function renderActivity(list: Activity[]) {
 
 async function load() {
   try {
-    const [d, pending, threads, activity] = await Promise.all([
-      api<Dashboard>("/api/dashboard"),
-      api<Pending[]>("/api/approvals"),
-      api<Thread[]>("/api/chats?limit=4"),
-      api<Activity[]>("/api/activity?limit=6"),
+    // Each part falls back to its last copy when offline (offline.ts).
+    const [kpis, approvals, chats, recent] = await Promise.all([
+      cachedApi<Dashboard>("/api/dashboard"),
+      cachedApi<Pending[]>("/api/approvals"),
+      cachedApi<Thread[]>("/api/chats?limit=4"),
+      cachedApi<Activity[]>("/api/activity?limit=6"),
     ]);
+    const [d, pending, threads, activity] = [kpis.data, approvals.data, chats.data, recent.data];
+    // The oldest copy dates the page.
+    const stale = [kpis, approvals, chats, recent].map((r) => r.savedAt).filter((t): t is Date => t !== null);
+    const savedAt = stale.length ? new Date(Math.min(...stale.map(Number))) : null;
     renderKpis(d);
     renderPending(pending);
     renderActivity(activity);
     await renderChat(threads);
     document.querySelector("#pending-h")!.textContent = `Pending approvals (${pending.length})`;
-    updated.textContent = `Updated ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`;
+    updated.textContent = `Updated ${(savedAt ?? new Date()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`;
+    markStale(savedAt, load);
     flash.textContent = "";
   } catch (e) {
     say(flash, `Cannot load the dashboard: ${(e as Error).message}`, "error");
