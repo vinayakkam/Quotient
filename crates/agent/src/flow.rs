@@ -18,7 +18,10 @@ use crate::{Agent, AgentError, Client, ParseError, Run, parse_enquiry, shop_tool
 pub const SHOP_SYSTEM: &str = "You are the quoting assistant of a small Indian hardware and \
 building-materials shop. You get an enquiry id and the items a customer asked for.
 For every item: search_products to find it, then check_stock. If stock is short or zero, call \
-find_substitute and pick the closest in-stock product, or quote the available quantity.
+find_substitute. A substitute must be at least as capable as what was asked: the same or a larger \
+size, gauge, thickness, amp or watt rating, grade or capacity, never smaller or lower-rated \
+(thinner wire or a lower-rated MCB can be unsafe). If no safe substitute is in stock, quote the \
+available quantity or leave the item out, and say so.
 Then call create_quote once with all lines. Use only product ids returned by search_products; \
 never guess ids or prices. Skip an item you cannot match and say so.
 Finish with a short summary for the shop owner: what was quoted, any substitutes or skipped \
@@ -388,7 +391,7 @@ async fn replan(
         Err(e) => {
             let summary =
                 format!("Your edit could not be applied: {e}. The original quote is unchanged.");
-            (old_quote, summary, Some(e))
+            (old_quote.clone(), summary, Some(e))
         }
     };
     let new_quote_id = new_quote["id"].as_i64().unwrap_or(old_quote_id);
@@ -403,7 +406,7 @@ async fn replan(
             "quote": new_quote,
             "summary": with_warnings(&summary, &warnings),
             "warnings": warnings,
-            "customer_message": quote_message(&new_quote),
+            "customer_message": customer_message_after_edit(&old_quote, &new_quote),
             "replanned_from": approval_id,
         }),
     )
@@ -441,10 +444,21 @@ async fn owner_warnings(
             continue;
         };
         let stock = catalog::check_stock(pool, id).await?.unwrap_or(0);
+        let name = l["name"].as_str().unwrap_or("item");
         if stock < qty {
-            let name = l["name"].as_str().unwrap_or("item");
             warnings.push(format!(
                 "Only {stock} of {name} in stock, quote has {qty}: reduce the quantity or offer a substitute."
+            ));
+            continue;
+        }
+        let quote_id = quote["id"].as_i64().unwrap_or_default();
+        let others = quote::pending_demand(pool, id, quote_id).await?;
+        if qty + others > stock {
+            warnings.push(format!(
+                "{name}: {stock} in stock, but other quotes waiting for approval already need \
+                 {others}. Approving all of them needs {}; whichever is approved later will be \
+                 short.",
+                qty + others
             ));
         }
     }
@@ -457,6 +471,36 @@ async fn owner_warnings(
         ));
     }
     Ok(warnings)
+}
+
+/// The quote message plus a plain note for each requested product the owner reduced or
+/// removed, so the customer is not surprised. Built from the quotes only: the owner's
+/// private note is never shown to the customer.
+fn customer_message_after_edit(old: &Value, new: &Value) -> String {
+    let lines = |q: &Value| q["lines"].as_array().cloned().unwrap_or_default();
+    let new_lines = lines(new);
+    let mut notes = Vec::new();
+    for o in lines(old) {
+        let (id, asked) = (o["product_id"].as_i64(), o["qty"].as_i64().unwrap_or(0));
+        let name = o["name"].as_str().unwrap_or("item");
+        match new_lines.iter().find(|n| n["product_id"].as_i64() == id) {
+            Some(n) => {
+                let quoted = n["qty"].as_i64().unwrap_or(0);
+                if quoted < asked {
+                    notes.push(format!(
+                        "We have quoted {quoted} of {name} instead of the {asked} you asked for."
+                    ));
+                }
+            }
+            None => notes.push(format!("{name} is not included in this quotation.")),
+        }
+    }
+    let message = quote_message(new);
+    if notes.is_empty() {
+        message
+    } else {
+        format!("{}\n\n{message}", notes.join("\n"))
+    }
 }
 
 fn with_warnings(summary: &str, warnings: &[String]) -> String {
@@ -910,5 +954,113 @@ mod tests {
         let total = quoted["total_ms"].as_u64().unwrap();
         let parts = quoted["parse_ms"].as_u64().unwrap() + quoted["agent_ms"].as_u64().unwrap();
         assert!(total >= parts, "total {total} < parse + agent {parts}");
+    }
+
+    #[tokio::test]
+    async fn competing_open_quotes_are_flagged_before_approval() {
+        let pool = seeded("competing").await;
+        // Customer A's quote for 8 of the 10 coils (product 14) is waiting for the owner.
+        let line = |qty| quote::LineInput {
+            product_id: 14,
+            qty,
+            unit_price_paise: None,
+        };
+        let a = quote::create_quote(&pool, 1, &[line(8)]).await.unwrap();
+        quote::set_quote_status(&pool, a.id, "pending_approval")
+            .await
+            .unwrap();
+
+        // Customer B asks for 7 at the same time.
+        let parsed = r#"{"items":[{"description":"copper wire 4 sq mm","quantity":7,"unit":"coil"}],"notes":null,"clarification":null}"#;
+        let (_, client) = mock_chat(vec![
+            answer(parsed),
+            call(
+                "a",
+                "create_quote",
+                json!({ "enquiry_id": 2, "lines": [{ "product_id": 14, "qty": 7 }] }),
+            ),
+            answer("Quoted."),
+        ])
+        .await;
+        let Outcome::Quoted { approval_id, .. } = draft_quote(&client, &pool, 2).await.unwrap()
+        else {
+            panic!()
+        };
+        let b = approval::get_approval(&pool, approval_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let warning = b.payload["warnings"][0].as_str().unwrap();
+        assert!(
+            warning.contains("10 in stock") && warning.contains("already need 8"),
+            "{warning}"
+        );
+        assert!(
+            b.payload["summary"]
+                .as_str()
+                .unwrap()
+                .starts_with("CHECK BEFORE APPROVING")
+        );
+    }
+
+    #[tokio::test]
+    async fn customer_is_told_what_the_owner_reduced_or_removed() {
+        use approval::{Decision, decide};
+        let pool = seeded("edit-notes").await;
+        let lines = [
+            quote::LineInput {
+                product_id: 14,
+                qty: 7,
+                unit_price_paise: None,
+            },
+            quote::LineInput {
+                product_id: 1,
+                qty: 1,
+                unit_price_paise: None,
+            },
+        ];
+        let q = json!(quote::create_quote(&pool, 1, &lines).await.unwrap());
+        let a = approval::request_approval(
+            &pool,
+            ActionType::SendQuote,
+            &json!({ "enquiry_id": 1, "quote_id": q["id"], "quote": q, "customer_message": quote_message(&q) }),
+        )
+        .await
+        .unwrap();
+        let edit = json!({ "lines": [{ "product_id": 14, "qty": 2 }] });
+        decide(
+            &pool,
+            a.id,
+            Decision::Edit {
+                payload: edit,
+                note: Some("customer owes money".into()),
+            },
+        )
+        .await
+        .unwrap();
+        let Resumed::Replanned { approval_id, .. } = resume(&pool, a.id).await.unwrap() else {
+            panic!()
+        };
+        let next = approval::get_approval(&pool, approval_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let msg = next.payload["customer_message"].as_str().unwrap();
+        assert!(
+            msg.starts_with(
+                "We have quoted 2 of Copper Wire 4 sq mm, 90 m coil instead of the 7 you asked for."
+            ),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("PVC Pipe 1/2 inch, 3 m, white is not included in this quotation."),
+            "{msg}"
+        );
+        assert!(!msg.contains("owes money"), "owner note must stay private");
+
+        // A price-only edit adds no note.
+        let old = json!({ "lines": [{ "product_id": 1, "qty": 2, "name": "Pipe" }] });
+        let new = json!({ "id": 9, "lines": [{ "product_id": 1, "qty": 2, "name": "Pipe" }] });
+        assert_eq!(customer_message_after_edit(&old, &new), quote_message(&new));
     }
 }
