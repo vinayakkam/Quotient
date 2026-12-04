@@ -60,6 +60,8 @@ pub struct Tenants {
     llm: Option<Client>,
     shops: Arc<RwLock<HashMap<i64, (SqlitePool, Router)>>>,
     login_limit: Arc<RateLimit>,
+    /// New shops get a Turso database instead of a file from the template (P2/T33).
+    turso: Option<crate::turso::Turso>,
 }
 
 impl From<AccountError> for ApiError {
@@ -103,7 +105,17 @@ impl Tenants {
             llm,
             shops: Arc::default(),
             login_limit: Arc::new(RateLimit::new(10)),
+            turso: None,
         })
+    }
+
+    /// Create each new shop's database on Turso (see turso.rs).
+    pub fn with_turso(mut self, turso: Option<crate::turso::Turso>) -> Self {
+        if let Some(t) = &turso {
+            tracing::info!("new shops get a Turso database ({})", t.db_name(0).trim_end_matches('0'));
+        }
+        self.turso = turso;
+        self
     }
 
     /// The shop's database and router, opened on first use.
@@ -233,10 +245,25 @@ async fn signup(
     // machine running the server; everyone else gets a new, empty shop.
     let local = is_direct_local(peer.ok().map(|ConnectInfo(p)| p), &headers);
     let claim = if local { accounts::unclaimed_shop(&t.accounts).await? } else { None };
-    let (shop, created) = match claim {
+    let (mut shop, created) = match claim {
         Some(s) => (s, false),
         None => (accounts::add_shop(&t.accounts, &b.shop_name, &t.shop_db_template).await?, true),
     };
+    // On Turso the new shop's database is made now, before its owner exists, so a failure
+    // here leaves nothing behind.
+    if created && let Some(turso) = &t.turso {
+        match turso.create(shop.id).await {
+            Ok(url) => {
+                accounts::set_shop_db_url(&t.accounts, shop.id, &url).await?;
+                shop.db_url = url;
+            }
+            Err(e) => {
+                tracing::error!("shop {}: {e}", shop.id);
+                let _ = accounts::remove_shop(&t.accounts, shop.id).await;
+                return Err(ApiError(StatusCode::BAD_GATEWAY, "the shop's database could not be created; try again in a minute".into()));
+            }
+        }
+    }
     // The owner first: if this still fails (two sign-ups with one email at once), a new
     // shop is removed again and a claimed one is left as it was.
     let user = match accounts::add_owner(&t.accounts, shop.id, &b.email, &b.password).await {
@@ -245,6 +272,9 @@ async fn signup(
             if created && let Err(rm) = accounts::remove_shop(&t.accounts, shop.id).await {
                 tracing::warn!("sign-up failed and shop {} was not removed: {rm}", shop.id);
             }
+            if created && let Some(turso) = &t.turso && let Err(rm) = turso.delete(shop.id).await {
+                tracing::warn!("sign-up failed and its Turso database was not removed: {rm}");
+            }
             return Err(e.into());
         }
     };
@@ -252,7 +282,7 @@ async fn signup(
         if let Some(dir) = shop.db_url.strip_prefix("sqlite://").and_then(|p| std::path::Path::new(p).parent()) {
             let _ = std::fs::create_dir_all(dir);
         }
-        let db = quotient_core::connect(&shop.db_url).await?;
+        let db = connect_new(&shop.db_url).await?;
         if b.demo {
             quotient_core::demo::seed_for(&db, shop_type).await?;
         }
@@ -277,6 +307,24 @@ async fn signup(
     let mut res = (StatusCode::CREATED, Json(json!(me))).into_response();
     res.headers_mut().insert(header::SET_COOKIE, session_cookie(&headers, &token, accounts::SESSION_DAYS * 86_400));
     Ok(res)
+}
+
+/// Open a shop database that may have only just been made: a new Turso database can
+/// take a few seconds to answer.
+async fn connect_new(url: &str) -> Result<SqlitePool, quotient_core::DbError> {
+    let mut wait = std::time::Duration::from_millis(500);
+    for _ in 0..5 {
+        match quotient_core::connect(url).await {
+            Ok(db) => return Ok(db),
+            Err(e) if url.starts_with("libsql://") => {
+                tracing::info!("new shop database not ready yet: {e}");
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    quotient_core::connect(url).await
 }
 
 #[derive(Deserialize)]
@@ -823,5 +871,26 @@ mod tests {
         let (st, _, _) = scall(&s.app, "POST", "/api/shopper/logout", Some(shopper.clone()), None).await;
         assert_eq!(st, StatusCode::NO_CONTENT);
         assert_eq!(scall(&s.app, "GET", "/api/shopper/me", Some(shopper), None).await.0, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn turso_refusal_creates_no_shop() {
+        let (api, log) = crate::turso::fake::start(true, true).await;
+        let dir = std::env::temp_dir().join(format!("quotient-tenants-turso-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let accounts = accounts::connect(&format!("sqlite://{}/accounts.db", dir.display())).await.unwrap();
+        let t = Tenants::new(accounts.clone(), format!("sqlite://{}/shop-{{id}}.db", dir.display()), None, None)
+            .await
+            .unwrap_or_else(|e| panic!("{}", e.1))
+            .with_turso(Some(crate::turso::Turso::new(&api, "acme", "tok", "default", "quotient-shop-")));
+        let app = app(t);
+        let (st, body, cookie) = call(&app, REMOTE, "POST", "/api/auth/signup", None, signup_body("Turso Shop", "t@t.in", true)).await;
+        assert_eq!(st, StatusCode::BAD_GATEWAY, "{body}");
+        assert!(cookie.is_none());
+        assert_eq!(log.lock().unwrap().len(), 1, "one create call");
+        assert!(accounts::shops(&accounts).await.unwrap().is_empty(), "the shop row is removed");
+        // The email is still free for a retry.
+        assert!(accounts::check_new_owner(&accounts, "t@t.in", "long enough pw").await.is_ok());
     }
 }

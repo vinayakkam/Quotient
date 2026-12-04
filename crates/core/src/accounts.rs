@@ -350,6 +350,12 @@ pub async fn end_shopper_session(pool: &SqlitePool, token: &str) -> Result<(), D
     Ok(())
 }
 
+/// Point a shop at its database, for one made after the shop row (a Turso database).
+pub async fn set_shop_db_url(pool: &SqlitePool, id: i64, db_url: &str) -> Result<(), DbError> {
+    crate::db::query("UPDATE shops SET db_url = ? WHERE id = ?").bind(db_url).bind(id).execute(pool).await?;
+    Ok(())
+}
+
 pub async fn rename_shop(pool: &SqlitePool, id: i64, name: &str) -> Result<(), DbError> {
     crate::db::query("UPDATE shops SET name = ? WHERE id = ?").bind(name.trim()).bind(id).execute(pool).await?;
     Ok(())
