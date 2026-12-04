@@ -94,6 +94,35 @@ pub async fn list_messages(
     .await
 }
 
+/// One customer's conversation, as listed on the dashboard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct ThreadSummary {
+    pub customer_id: i64,
+    pub customer: String,
+    pub phone: Option<String>,
+    pub messages: i64,
+    pub last_text: String,
+    /// `in` from the customer, `out` from the shop.
+    pub last_direction: String,
+    pub last_at: String,
+}
+
+/// Conversations with the most recent message first, at most `limit` (1 to 50).
+pub async fn recent_threads(pool: &SqlitePool, limit: i64) -> Result<Vec<ThreadSummary>, DbError> {
+    sqlx::query_as(
+        "SELECT m.customer_id, c.name AS customer, c.phone, t.messages,
+                m.text AS last_text, m.direction AS last_direction, m.created_at AS last_at
+         FROM (SELECT customer_id, MAX(id) AS last_id, COUNT(*) AS messages
+               FROM chat_messages GROUP BY customer_id) t
+         JOIN chat_messages m ON m.id = t.last_id
+         JOIN customers c ON c.id = m.customer_id
+         ORDER BY m.id DESC LIMIT ?",
+    )
+    .bind(limit.clamp(1, 50))
+    .fetch_all(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,5 +207,21 @@ mod tests {
                 .id,
             o.id
         );
+    }
+
+    #[tokio::test]
+    async fn recent_threads_newest_first() {
+        let path = std::env::temp_dir().join(format!("quotient-chat-recent-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let pool = connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        seed(&pool).await.unwrap();
+        add_message(&pool, 1, Direction::In, "need pipes", None).await.unwrap();
+        add_message(&pool, 2, Direction::In, "need wire", None).await.unwrap();
+        add_message(&pool, 1, Direction::Out, "Quote ready", None).await.unwrap();
+        let t = recent_threads(&pool, 10).await.unwrap();
+        assert_eq!(t.iter().map(|t| t.customer_id).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!((t[0].customer.as_str(), t[0].messages, t[0].last_text.as_str(), t[0].last_direction.as_str()),
+                   ("Ramesh Patil", 2, "Quote ready", "out"));
+        assert_eq!(recent_threads(&pool, 1).await.unwrap().len(), 1);
     }
 }

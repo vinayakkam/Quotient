@@ -105,6 +105,7 @@ fn app(db: SqlitePool) -> Router {
         .route("/api/metrics", get(get_metrics))
         .route("/api/dashboard", get(get_dashboard))
         .route("/api/activity", get(get_activity))
+        .route("/api/chats", get(recent_chats))
         .route("/api/search", get(get_search))
         .with_state(db)
 }
@@ -141,8 +142,22 @@ impl From<ApprovalError> for ApiError {
     }
 }
 
-async fn list_pending(State(db): State<SqlitePool>) -> Result<Json<Vec<Approval>>, ApiError> {
-    Ok(Json(approval::list_pending(&db).await?))
+/// Pending approvals, oldest first, each with the customer it is for.
+async fn list_pending(State(db): State<SqlitePool>) -> Result<Json<Vec<approval::PendingApproval>>, ApiError> {
+    Ok(Json(approval::list_pending_with_customer(&db).await?))
+}
+
+#[derive(serde::Deserialize)]
+struct LimitQuery {
+    limit: Option<i64>,
+}
+
+/// Conversations, most recent message first (dashboard chat preview). `?limit=` 1 to 50.
+async fn recent_chats(
+    State(db): State<SqlitePool>,
+    Query(q): Query<LimitQuery>,
+) -> Result<Json<Vec<quotient_core::chat::ThreadSummary>>, ApiError> {
+    Ok(Json(quotient_core::chat::recent_threads(&db, q.limit.unwrap_or(10)).await?))
 }
 
 async fn get_approval(
@@ -427,6 +442,9 @@ mod tests {
         let (s, list) = call(&app, "GET", "/api/approvals", None).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(list.as_array().unwrap().len(), 2);
+        assert!(list.as_array().unwrap().iter().all(|a| a.get("customer").is_some()));
+        let (s, chats) = call(&app, "GET", "/api/chats?limit=5", None).await;
+        assert_eq!((s, chats.as_array().map(Vec::len)), (StatusCode::OK, Some(0)));
 
         let uri = format!("/api/approvals/{}/decision", a.id);
         let (s, body) = call(&app, "POST", &uri, Some(json!({"decision": "approve"}))).await;
