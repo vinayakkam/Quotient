@@ -54,6 +54,7 @@ Rules:
 | P1/T39 | Hosted database: move shop and accounts databases to Turso (libSQL) so the server needs no local disk | `p1/t39-turso` | P1/T38 |
 | P1/T40 | Backend on Vercel: Rust API as a Vercel Function, follow-ups by Vercel Cron, one deploy for web and API | `p1/t40-vercel-backend` | P1/T39 |
 | P1/T41 | Quick JSON import and export of products and customers, and Make JSON with AI from any pasted price list or notes | `p1/t41-json-import` | P1/T38 |
+| P1/T42 | Shop type, address and GSTIN at sign-up, demo data per shop type, owners land on the dashboard (done); customer phone login and shop portal handed to P2/T32 | `p1/t42-customer-portal` | P1/T38 |
 
 ## P2 — Kashish R Shetty
 
@@ -89,6 +90,12 @@ Rules:
 | P2/T28 | Tax invoice PDF on payment: GSTIN, HSN, CGST and SGST or IGST split by place of supply | `p2/t28-tax-invoice` | P1/T19, P2/T23 |
 | P2/T29 | Owner app offline view: last loaded dashboard and orders readable without network, clearly marked stale | `p2/t29-offline-view` | P1/T25 |
 | P2/T30 | End-to-end UI run of the 5 demo scenarios on a phone and a laptop through Vercel; fix list | `p2/t30-ui-e2e` | all UI tasks |
+| P2/T31 | Transparent logos: a PNG logo with a transparent background prints with a black box (the browser turns it into JPEG). Accept PNG or JPEG logos; in `pdfdoc.rs` make the image type generic; decode PNG with `png`, blend it on white, embed as FlateDecode with `flate2` (both crates already added); upload PNG from Settings and sign-up (JPEG on white only if the PNG is over 1 MB) | `fix/logo-transparency` (started) | P1/T37 |
+| P2/T32 | Finish customer phone login and shop portal: the routes (`/api/shopper/*`, `/api/portal/shops`, logo, chat link), the Customer tab on the login page, `portal.html` and the chat's "All shops" link are built. Left: Rust tests (sign-up, login, logout, portal list, chat link, owner and customer cookies never accepted for each other), a "Customers: phone login and shop portal" section in `docs/multi-shop.md`, full tests and clippy, a browser check, clean commit messages, PR | `p1/t42b-customer-portal-done` (started) | P1/T42 |
+| P2/T33 | Shop databases on Turso: when `TURSO_API_TOKEN` and `TURSO_ORG` are set, sign-up creates the shop's database with `POST https://api.turso.tech/v1/organizations/{org}/databases` (`{"name": "quotient-shop-{id}", "group": TURSO_GROUP}`) and stores `libsql://<Hostname>`; one group token in `TURSO_AUTH_TOKEN` opens every shop database (`db.rs` already reads it). Accounts database on Turso via `ACCOUNTS_DATABASE_URL` | `p2/t33-turso-shops` | P1/T39 |
+| P2/T34 | Backend on Vercel, deployed from GitHub: finish the server library split (`app_from_env`, `serve`; started on the branch); repository-root `Cargo.toml` `[package]` with `[[bin]] api/main.rs` using `vercel_runtime` 2 (feature `axum`, `ServiceBuilder::new().layer(VercelLayer::new()).service(app)`); root `vercel.json` (build `web`, output `web/dist`, rewrite `/api/(.*)` to the function, `maxDuration`); `GET /api/cron/followups` checking `Authorization: Bearer $CRON_SECRET` plus a `crons` entry (Hobby plans run crons once a day); Meta WhatsApp replies awaited inline when `VERCEL` is set (no background tasks on serverless); `docs/vercel.md`: import the repo, env vars, Turso setup | `p1/t40-vercel-backend` (started) | P2/T33 |
+| P2/T35 | Page switch bug: opening Orders from the top menu sometimes shows the old plain top nav instead of the app shell (the page's script did not run). Reproduce on the dev server and on a build, check the console, fix | `p2/t35-shell-load-fix` | P1/T23 |
+| P2/T36 | Docs for the new sign-in: update `docs/demo-run.md` and `docs/deploy.md` for owner accounts (email and password, no `OWNER_TOKEN`), shop types at sign-up, the customer portal, and the Vercel-only deployment | `p2/t36-docs-signin` | P2/T32, P2/T34 |
 
 ## Both — no branch
 
