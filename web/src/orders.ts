@@ -24,6 +24,8 @@ const listEl = document.querySelector<HTMLDivElement>("#list")!;
 const summaryEl = document.querySelector<HTMLParagraphElement>("#summary")!;
 const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"][data-payment]')];
 let payment = new URLSearchParams(location.search).get("payment") ?? "";
+/// `?id=` (from the global search): scroll to that order once and mark it.
+let focusId = Number(new URLSearchParams(location.search).get("id")) || null;
 /// While the owner types a UPI reference, refreshing must not wipe it.
 let busy = false;
 
@@ -40,6 +42,7 @@ function link(href: string, text: string) {
 
 function card(o: Order): HTMLElement {
   const box = el("article", "order");
+  box.id = `order-${o.id}`;
   box.setAttribute("aria-label", `Order ${o.id}, ${o.customer_name}`);
   const top = el("div", "top");
   const left = el("div");
@@ -126,6 +129,19 @@ async function load() {
   try {
     const [shown, all] = await Promise.all([api<Order[]>(`/api/orders?${p}`), api<Order[]>("/api/orders?limit=500")]);
     listEl.replaceChildren(...(shown.length ? shown.map(card) : [el("p", "empty", "No orders here.")]));
+    if (focusId) {
+      const target = document.getElementById(`order-${focusId}`);
+      if (target) {
+        target.classList.add("focused");
+        target.setAttribute("aria-current", "true");
+        target.scrollIntoView({ block: "center" });
+      } else if (payment) {
+        // Filtered out by the tab: show every order so the one asked for is there.
+        select("");
+        return;
+      } else fail(`Order #${focusId} not found.`);
+      focusId = null;
+    }
     const unpaid = all.filter((o) => o.payment_status === "unpaid" && o.status !== "cancelled");
     const due = unpaid.reduce((sum, o) => sum + o.total_paise, 0);
     summaryEl.textContent = `${unpaid.length} unpaid · ${rupees(due)} to collect · ${all.length - unpaid.length} paid or closed`;
@@ -139,7 +155,10 @@ async function load() {
 function select(next: string) {
   payment = next;
   for (const t of tabs) t.setAttribute("aria-selected", String(t.dataset.payment === next));
-  history.replaceState(null, "", next ? `?payment=${next}` : location.pathname);
+  const p = new URLSearchParams();
+  if (next) p.set("payment", next);
+  if (focusId) p.set("id", String(focusId));
+  history.replaceState(null, "", p.size ? `?${p}` : location.pathname);
   load();
 }
 
