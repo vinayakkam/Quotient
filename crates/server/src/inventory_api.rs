@@ -7,6 +7,8 @@
 //! POST  /api/products/{id}/restock          {qty, note?}: goods arrived, add to stock
 //! PUT   /api/products/{id}/stock            {stock_qty, reason}: correct the count
 //! PUT   /api/categories/{category}/gst      {gst_rate_bps}: GST for every product in a category
+//! GET   /api/db                             read-only: tables, row counts, columns
+//! GET   /api/db/{table}?q=&limit=&offset=   read-only: one page of rows, newest first
 
 use axum::{
     Json, Router,
@@ -17,6 +19,7 @@ use axum::{
 use quotient_core::{
     SqlitePool,
     catalog::Product,
+    dbview,
     inventory::{self, InventoryError, NewProduct, ProductPatch},
 };
 use serde::Deserialize;
@@ -31,7 +34,33 @@ pub fn router(db: SqlitePool) -> Router {
         .route("/api/products/{id}/restock", post(restock))
         .route("/api/products/{id}/stock", put(set_stock))
         .route("/api/categories/{category}/gst", put(category_gst))
+        .route("/api/db", get(db_tables))
+        .route("/api/db/{table}", get(db_rows))
         .with_state(db)
+}
+
+/// Read-only database browser: readable tables with row counts and columns.
+async fn db_tables(State(db): State<SqlitePool>) -> Result<Json<Vec<dbview::TableInfo>>, ApiError> {
+    Ok(Json(dbview::tables(&db).await?))
+}
+
+#[derive(Deserialize)]
+struct PageQuery {
+    q: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+/// One page of a table, newest first. `?q=` searches every column; `limit` max 500.
+async fn db_rows(
+    State(db): State<SqlitePool>,
+    Path(table): Path<String>,
+    Query(p): Query<PageQuery>,
+) -> Result<Json<dbview::Page>, ApiError> {
+    dbview::rows(&db, &table, p.q.as_deref(), p.limit.unwrap_or(50), p.offset.unwrap_or(0))
+        .await?
+        .map(Json)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("no readable table {table:?}")))
 }
 
 impl From<InventoryError> for ApiError {
@@ -186,6 +215,15 @@ mod tests {
 
         let (s, r) = call(&app, "PUT", "/api/categories/Paint/gst", Some(json!({ "gst_rate_bps": 2800 }))).await;
         assert_eq!((s, r["changed"].clone(), r["category"].clone()), (StatusCode::OK, json!(4), json!("paint")));
+
+        // The read-only browser sees the new product; settings and junk names are refused.
+        let (s, tables) = call(&app, "GET", "/api/db", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(tables.as_array().unwrap().iter().any(|t| t["name"] == "products" && t["rows"] == 31));
+        let (s, page) = call(&app, "GET", "/api/db/products?q=bib&limit=5", None).await;
+        assert_eq!((s, page["total"].clone()), (StatusCode::OK, json!(1)));
+        assert_eq!(call(&app, "GET", "/api/db/settings", None).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call(&app, "GET", "/api/db/sqlite_master", None).await.0, StatusCode::NOT_FOUND);
 
         assert_eq!(call(&app, "GET", "/api/products/999", None).await.0, StatusCode::NOT_FOUND);
         assert_eq!(call(&app, "POST", "/api/products/999/restock", Some(json!({ "qty": 1 }))).await.0, StatusCode::NOT_FOUND);
