@@ -70,13 +70,45 @@ struct ListQuery {
     limit: Option<i64>,
 }
 
+/// A list row: the enquiry as before plus customer, time and latest quote.
+#[derive(Serialize)]
+struct ListRow {
+    #[serde(flatten)]
+    enquiry: EnquiryView,
+    customer: String,
+    created_at: String,
+    quotes: i64,
+    latest_quote_id: Option<i64>,
+    latest_quote_total_paise: Option<i64>,
+    latest_quote_status: Option<String>,
+}
+
 async fn list(
     State(s): State<EnquiryState>,
     Query(q): Query<ListQuery>,
-) -> Result<Json<Vec<EnquiryView>>, ApiError> {
+) -> Result<Json<Vec<ListRow>>, ApiError> {
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
-    let rows = enquiry::list_enquiries(&s.db, q.status.as_deref(), limit).await?;
-    Ok(Json(rows.into_iter().map(Into::into).collect()))
+    let rows = enquiry::list_summaries(&s.db, q.status.as_deref(), limit).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| ListRow {
+                enquiry: Enquiry {
+                    id: r.id,
+                    customer_id: r.customer_id,
+                    raw_text: r.raw_text,
+                    parsed_json: r.parsed_json,
+                    status: r.status,
+                }
+                .into(),
+                customer: r.customer,
+                created_at: r.created_at,
+                quotes: r.quotes,
+                latest_quote_id: r.latest_quote_id,
+                latest_quote_total_paise: r.latest_quote_total_paise,
+                latest_quote_status: r.latest_quote_status,
+            })
+            .collect(),
+    ))
 }
 
 #[derive(Serialize)]
@@ -218,6 +250,9 @@ mod tests {
             .unwrap();
         let app = router(db.clone(), Some(fake_groq().await));
 
+        let (s, all) = call(&app, "GET", "/api/enquiries").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(all[0]["customer"].is_string() && all[0]["created_at"].is_string() && all[0]["quotes"].is_i64());
         let (s, list) = call(&app, "GET", "/api/enquiries?status=failed").await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(list.as_array().unwrap().len(), 1);

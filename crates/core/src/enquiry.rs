@@ -122,6 +122,46 @@ pub async fn list_enquiries(
     .await
 }
 
+/// An enquiry for the owner's list: its customer, when it arrived, and its latest quote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct EnquirySummary {
+    pub id: i64,
+    pub customer_id: i64,
+    pub customer: String,
+    pub raw_text: String,
+    pub parsed_json: Option<String>,
+    pub status: String,
+    pub created_at: String,
+    pub quotes: i64,
+    pub latest_quote_id: Option<i64>,
+    pub latest_quote_total_paise: Option<i64>,
+    pub latest_quote_status: Option<String>,
+}
+
+/// `list_enquiries` with customer name, time and latest quote, newest first.
+pub async fn list_summaries(
+    pool: &SqlitePool,
+    status: Option<&str>,
+    limit: i64,
+) -> Result<Vec<EnquirySummary>, DbError> {
+    sqlx::query_as(
+        "SELECT e.id, e.customer_id, c.name AS customer, e.raw_text, e.parsed_json, e.status,
+                e.created_at,
+                (SELECT COUNT(*) FROM quotes q WHERE q.enquiry_id = e.id) AS quotes,
+                lq.id AS latest_quote_id, lq.total_paise AS latest_quote_total_paise,
+                lq.status AS latest_quote_status
+         FROM enquiries e
+         JOIN customers c ON c.id = e.customer_id
+         LEFT JOIN quotes lq ON lq.id = (SELECT MAX(id) FROM quotes WHERE enquiry_id = e.id)
+         WHERE (?1 IS NULL OR e.status = ?1)
+         ORDER BY e.id DESC LIMIT ?2",
+    )
+    .bind(status)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,5 +306,23 @@ mod tests {
             .collect();
         assert_eq!(failed, [b, a]);
         assert_eq!(list_enquiries(&pool, None, 3).await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn summaries_have_customer_time_and_latest_quote() {
+        let path = std::env::temp_dir().join(format!("quotient-enquiry-summary-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let pool = connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        seed(&pool).await.unwrap();
+        let line = |qty| crate::quote::LineInput { product_id: 1, qty, unit_price_paise: None };
+        crate::quote::create_quote(&pool, 1, &[line(1)]).await.unwrap();
+        let q2 = crate::quote::create_quote(&pool, 1, &[line(2)]).await.unwrap();
+        let all = list_summaries(&pool, None, 10).await.unwrap();
+        assert_eq!(all.iter().map(|e| e.id).collect::<Vec<_>>(), [6, 5, 4, 3, 2, 1]);
+        let one = all.iter().find(|e| e.id == 1).unwrap();
+        assert_eq!((one.customer.as_str(), one.quotes, one.latest_quote_id), ("Ramesh Patil", 2, Some(q2.id)));
+        assert_eq!(one.latest_quote_total_paise, Some(q2.total_paise));
+        assert!(all.iter().find(|e| e.id == 2).unwrap().latest_quote_id.is_none());
+        assert_eq!(list_summaries(&pool, Some("failed"), 10).await.unwrap().len(), 0);
     }
 }
