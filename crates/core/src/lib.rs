@@ -9,6 +9,7 @@ pub mod audit;
 pub mod catalog;
 pub mod chat;
 pub mod customer;
+pub mod dashboard;
 pub mod dbview;
 pub mod enquiry;
 pub mod followup;
