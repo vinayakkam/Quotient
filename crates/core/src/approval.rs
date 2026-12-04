@@ -179,6 +179,29 @@ async fn payload_customer(pool: &SqlitePool, payload: &Value) -> Result<Option<S
     Ok(row.and_then(|(n,)| n))
 }
 
+/// The `limit` (1 to 200) most recently decided approvals, newest decision first, with
+/// their customer.
+pub async fn list_decided_with_customer(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<PendingApproval>, DbError> {
+    let rows: Vec<Row> = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM approvals WHERE status != 'pending' ORDER BY decided_at DESC, id DESC LIMIT ?"
+    ))
+    .bind(limit.clamp(1, 200))
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let approval: Approval = row.into();
+        let customer = payload_customer(pool, &approval.payload).await?;
+        out.push(PendingApproval { approval, customer });
+    }
+    Ok(out)
+}
+
 /// `list_pending` with each approval's customer, for the dashboard and approvals list.
 pub async fn list_pending_with_customer(pool: &SqlitePool) -> Result<Vec<PendingApproval>, DbError> {
     let mut out = Vec::new();
@@ -572,5 +595,19 @@ mod tests {
         // Serialized flat: the approval's own fields plus `customer`.
         let v = serde_json::to_value(&list[0]).unwrap();
         assert_eq!((v["action_type"].clone(), v["customer"].clone()), (json!("send_quote"), json!("Shree Ganesh Builders")));
+    }
+
+    #[tokio::test]
+    async fn decided_approvals_newest_first_with_customer() {
+        let pool = db("approval-decided").await;
+        let a = request_approval(&pool, ActionType::Discount, &json!({ "customer_id": 2 })).await.unwrap();
+        let b = request_approval(&pool, ActionType::Reminder, &json!({ "customer_id": 5 })).await.unwrap();
+        request_approval(&pool, ActionType::Discount, &json!({})).await.unwrap(); // still pending
+        decide(&pool, a.id, Decision::Reject { reason: "no".into() }).await.unwrap();
+        decide(&pool, b.id, Decision::Approve { note: None }).await.unwrap();
+        let list = list_decided_with_customer(&pool, 10).await.unwrap();
+        assert_eq!(list.iter().map(|p| p.approval.id).collect::<Vec<_>>(), [b.id, a.id]);
+        assert_eq!((list[0].customer.as_deref(), list[0].approval.status.as_str()), (Some("Fatima Shaikh"), "approved"));
+        assert_eq!(list_decided_with_customer(&pool, 1).await.unwrap().len(), 1);
     }
 }

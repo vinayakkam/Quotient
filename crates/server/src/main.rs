@@ -142,9 +142,24 @@ impl From<ApprovalError> for ApiError {
     }
 }
 
-/// Pending approvals, oldest first, each with the customer it is for.
-async fn list_pending(State(db): State<SqlitePool>) -> Result<Json<Vec<approval::PendingApproval>>, ApiError> {
-    Ok(Json(approval::list_pending_with_customer(&db).await?))
+#[derive(serde::Deserialize)]
+struct ApprovalsQuery {
+    /// `pending` (default) or `decided`.
+    status: Option<String>,
+    limit: Option<i64>,
+}
+
+/// Pending approvals oldest first, or with `?status=decided` the latest decisions
+/// (`?limit=`, default 50), each with the customer it is for.
+async fn list_pending(
+    State(db): State<SqlitePool>,
+    Query(q): Query<ApprovalsQuery>,
+) -> Result<Json<Vec<approval::PendingApproval>>, ApiError> {
+    match q.status.as_deref() {
+        None | Some("pending") => Ok(Json(approval::list_pending_with_customer(&db).await?)),
+        Some("decided") => Ok(Json(approval::list_decided_with_customer(&db, q.limit.unwrap_or(50)).await?)),
+        Some(other) => Err(ApiError(StatusCode::BAD_REQUEST, format!("unknown status {other:?}: use pending or decided"))),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -443,6 +458,9 @@ mod tests {
         assert_eq!(s, StatusCode::OK);
         assert_eq!(list.as_array().unwrap().len(), 2);
         assert!(list.as_array().unwrap().iter().all(|a| a.get("customer").is_some()));
+        let (s, decided) = call(&app, "GET", "/api/approvals?status=decided", None).await;
+        assert_eq!((s, decided.as_array().map(Vec::len)), (StatusCode::OK, Some(1)), "the short-stock quote was rejected");
+        assert_eq!(call(&app, "GET", "/api/approvals?status=maybe", None).await.0, StatusCode::BAD_REQUEST);
         let (s, chats) = call(&app, "GET", "/api/chats?limit=5", None).await;
         assert_eq!((s, chats.as_array().map(Vec::len)), (StatusCode::OK, Some(0)));
 
