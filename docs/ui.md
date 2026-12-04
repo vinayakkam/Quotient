@@ -80,8 +80,8 @@ are always live.
 
 ### Customer access
 
-The API only answers this machine or a caller with `OWNER_TOKEN`. Customers get a
-**customer link** instead: `/chat.html?c=<token>`, where the token is random, stored per
+Owner routes need a signed-in owner (email and password). Customers get a
+**customer link** instead, or sign in to the customer portal (`docs/multi-shop.md`): `/chat.html?c=<token>`, where the token is random, stored per
 customer, and only allows that customer's chat routes. The owner can revoke it.
 
 ## 4. Hosting on Vercel
