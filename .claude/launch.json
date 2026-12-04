@@ -10,7 +10,7 @@
     {
       "name": "web",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["-y", "pnpm@10", "--dir", "web", "dev", "--port", "5173", "--strictPort"],
+      "runtimeArgs": ["-y", "pnpm@11.20.0", "--dir", "web", "dev", "--port", "5173", "--strictPort"],
       "port": 5173
     }
   ]
