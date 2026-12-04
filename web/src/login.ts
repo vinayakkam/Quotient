@@ -3,7 +3,7 @@
 
 import "./theme.css";
 import "./theme";
-import { toJpeg } from "./image";
+import { toLogo } from "./image";
 import { clearOffline } from "./offline-store";
 
 const msg = document.querySelector<HTMLParagraphElement>("#msg")!;
@@ -55,7 +55,7 @@ logoInput.addEventListener("change", async () => {
     return;
   }
   try {
-    logo = await toJpeg(file);
+    logo = await toLogo(file);
     const img = document.createElement("img");
     img.src = URL.createObjectURL(logo);
     img.alt = "Your logo";
@@ -70,7 +70,7 @@ logoInput.addEventListener("change", async () => {
 /// After the shop exists (the session cookie is set), store its logo.
 async function uploadLogo() {
   if (!logo) return;
-  const res = await fetch("/api/shop/logo", { method: "PUT", headers: { "content-type": "image/jpeg" }, body: logo });
+  const res = await fetch("/api/shop/logo", { method: "PUT", headers: { "content-type": logo.type }, body: logo });
   if (!res.ok) throw new Error("the shop was created, but the logo was not saved; add it in Settings");
 }
 
