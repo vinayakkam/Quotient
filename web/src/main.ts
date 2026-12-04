@@ -11,7 +11,7 @@ type Settings = Record<string, Field>;
 const KEY = "groq_api_key";
 // Secrets are never sent back by the server; their fields stay empty unless replaced.
 const SECRETS = [KEY, "twilio_auth_token"];
-const PLAIN = ["groq_model", "shop_upi_id", "shop_name", "twilio_account_sid", "twilio_whatsapp_from", "public_base_url"];
+const PLAIN = ["groq_model", "shop_upi_id", "shop_name", "shop_address", "shop_gstin", "twilio_account_sid", "twilio_whatsapp_from", "public_base_url"];
 
 fetch("/api/health")
   .then((r) => (r.ok ? r.text() : Promise.reject(r.status)))

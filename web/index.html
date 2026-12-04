@@ -33,6 +33,12 @@
       <label for="shop_name">Shop name <span class="source" data-source="shop_name"></span></label>
       <input id="shop_name" name="shop_name" type="text" />
 
+      <label for="shop_address">Shop address <span class="source" data-source="shop_address"></span></label>
+      <input id="shop_address" name="shop_address" type="text" placeholder="Shop 4, MG Road, Pune 411001" />
+
+      <label for="shop_gstin">Shop GSTIN (optional) <span class="source" data-source="shop_gstin"></span></label>
+      <input id="shop_gstin" name="shop_gstin" type="text" maxlength="15" autocapitalize="characters" placeholder="27AAPFU0939F1ZV" />
+
       <h3>WhatsApp (Twilio, optional)</h3>
       <p>Set the webhook in Twilio to <code>PUBLIC URL/api/whatsapp/webhook</code>. Messages are only accepted with a valid Twilio signature.</p>
       <label for="twilio_account_sid">Account SID <span class="source" data-source="twilio_account_sid"></span></label>
