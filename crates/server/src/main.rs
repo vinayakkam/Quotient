@@ -102,6 +102,7 @@ fn app(db: SqlitePool) -> Router {
         .route("/api/quotes/{id}/pdf", get(quote_pdf))
         .route("/api/orders", get(list_orders))
         .route("/api/orders/{id}/paid", post(mark_paid))
+        .route("/api/orders/{id}/remind", post(remind_order))
         .route("/api/metrics", get(get_metrics))
         .route("/api/dashboard", get(get_dashboard))
         .route("/api/activity", get(get_activity))
@@ -255,13 +256,46 @@ async fn payment_qr(
     Ok(([(header::CONTENT_TYPE, "image/svg+xml")], link.qr_svg).into_response())
 }
 
-/// Orders newest first, for the owner page. `?limit=` defaults to 100, capped at 500.
+#[derive(serde::Deserialize)]
+struct OrdersQuery {
+    limit: Option<i64>,
+    /// `unpaid` or `paid`; all orders when absent.
+    payment: Option<String>,
+}
+
+/// Orders newest first. `?payment=unpaid|paid`, `?limit=` defaults to 100, capped at 500.
 async fn list_orders(
     State(db): State<SqlitePool>,
-    Query(q): Query<AuditQuery>,
+    Query(q): Query<OrdersQuery>,
 ) -> Result<Json<Vec<OrderSummary>>, ApiError> {
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
-    Ok(Json(order::list_orders(&db, limit).await?))
+    let payment = match q.payment.as_deref() {
+        None | Some("") => None,
+        Some(p @ ("unpaid" | "paid")) => Some(p),
+        Some(other) => return Err(ApiError(StatusCode::BAD_REQUEST, format!("payment must be unpaid or paid, not {other:?}"))),
+    };
+    Ok(Json(order::list_orders_by_payment(&db, payment, limit).await?))
+}
+
+/// Owner sends a payment reminder now; the press is the approval. Returns the chat message.
+async fn remind_order(
+    State(db): State<SqlitePool>,
+    Path(id): Path<i64>,
+) -> Result<Json<quotient_core::chat::ChatMessage>, ApiError> {
+    let payee = settings::payee(&db).await?;
+    followup::remind_now(&db, id, payee.as_ref()).await.map(Json).map_err(|e| {
+        use followup::{ReminderError, RemindError};
+        match e {
+            RemindError::OrderNotFound(_) => ApiError(StatusCode::NOT_FOUND, e.to_string()),
+            RemindError::AlreadyPaid(_) | RemindError::Cancelled(_) => ApiError(StatusCode::CONFLICT, e.to_string()),
+            RemindError::Reminder(ReminderError::Closed(_)) => ApiError(StatusCode::CONFLICT, e.to_string()),
+            RemindError::Db(db) | RemindError::Reminder(ReminderError::Db(db)) => db.into(),
+            other => {
+                tracing::error!("reminder for order {id}: {other}");
+                ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not send the reminder".into())
+            }
+        }
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -536,6 +570,15 @@ mod tests {
         assert_eq!(s, StatusCode::BAD_REQUEST);
         assert!(body["error"].is_string());
 
+        // The order was just paid: it is in the paid list, and a reminder is refused.
+        let (s, unpaid) = call(&app, "GET", "/api/orders?payment=unpaid", None).await;
+        assert_eq!((s, unpaid.as_array().map(Vec::len)), (StatusCode::OK, Some(0)));
+        let (_, paid_list) = call(&app, "GET", "/api/orders?payment=paid", None).await;
+        assert_eq!(paid_list[0]["id"], json!(order_id));
+        let (s, _) = call(&app, "POST", &format!("/api/orders/{order_id}/remind"), None).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        assert_eq!(call(&app, "GET", "/api/orders?payment=maybe", None).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(call(&app, "POST", "/api/orders/999/remind", None).await.0, StatusCode::NOT_FOUND);
         let (s, orders) = call(&app, "GET", "/api/orders?limit=5", None).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!((orders[0]["id"].clone(), orders[0]["payment_status"].clone()), (json!(order_id), json!("paid")));

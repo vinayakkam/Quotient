@@ -133,19 +133,34 @@ pub struct OrderSummary {
     pub payment_status: String,
     pub paid_at: Option<String>,
     pub created_at: String,
+    /// Reminders sent to the customer for this order.
+    pub reminders_sent: i64,
 }
 
 /// Orders newest first, at most `limit`.
 pub async fn list_orders(pool: &SqlitePool, limit: i64) -> Result<Vec<OrderSummary>, DbError> {
+    list_orders_by_payment(pool, None, limit).await
+}
+
+/// Orders newest first, only `unpaid` or `paid` ones when `payment` is given.
+pub async fn list_orders_by_payment(
+    pool: &SqlitePool,
+    payment: Option<&str>,
+    limit: i64,
+) -> Result<Vec<OrderSummary>, DbError> {
     sqlx::query_as(
         "SELECT o.id, o.quote_id, q.enquiry_id, c.id AS customer_id, c.name AS customer_name,
-                q.total_paise, o.status, o.payment_status, o.paid_at, o.created_at
+                q.total_paise, o.status, o.payment_status, o.paid_at, o.created_at,
+                (SELECT COUNT(*) FROM followups f WHERE f.order_id = o.id AND f.status = 'sent')
+                    AS reminders_sent
          FROM orders o
          JOIN quotes q ON q.id = o.quote_id
          JOIN enquiries e ON e.id = q.enquiry_id
          JOIN customers c ON c.id = e.customer_id
-         ORDER BY o.id DESC LIMIT ?",
+         WHERE (?1 IS NULL OR o.payment_status = ?1)
+         ORDER BY o.id DESC LIMIT ?2",
     )
+    .bind(payment)
     .bind(limit)
     .fetch_all(pool)
     .await
@@ -246,5 +261,17 @@ mod tests {
         ));
         assert!(matches!(create_order(&pool, 999).await, Err(OrderError::QuoteNotFound(999))));
         assert_eq!(check_stock(&pool, 1).await.unwrap(), Some(120));
+    }
+
+    #[tokio::test]
+    async fn orders_filter_by_payment() {
+        let pool = seeded("order-filter").await;
+        let a = create_order(&pool, create_quote(&pool, 1, &[line(1, 1)]).await.unwrap().id).await.unwrap();
+        let b = create_order(&pool, create_quote(&pool, 2, &[line(7, 1)]).await.unwrap().id).await.unwrap();
+        crate::payment::mark_paid(&pool, a.id, None).await.unwrap();
+        let ids = |v: Vec<OrderSummary>| v.into_iter().map(|o| o.id).collect::<Vec<_>>();
+        assert_eq!(ids(list_orders_by_payment(&pool, Some("unpaid"), 10).await.unwrap()), [b.id]);
+        assert_eq!(ids(list_orders_by_payment(&pool, Some("paid"), 10).await.unwrap()), [a.id]);
+        assert_eq!(list_orders(&pool, 10).await.unwrap()[0].reminders_sent, 0);
     }
 }
