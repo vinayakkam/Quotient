@@ -18,6 +18,8 @@ pub const ACK_TEXT: &str =
     "Thank you! We are preparing your quotation and will send it here shortly.";
 pub const DUPLICATE_TEXT: &str = "We already have this request and your quotation is being \
 prepared. We will send it here shortly.";
+pub const HANDOFF_TEXT: &str = "Thank you! We have received your request and our team \
+will get back to you shortly.";
 pub const NO_MATCH_TEXT: &str = "Sorry, we could not find these items in our catalogue. \
 Could you share more details, such as size, type or brand?";
 
@@ -30,6 +32,8 @@ pub enum ChatState {
     AwaitingApproval,
     /// Nothing in the catalogue matched.
     NoMatch,
+    /// The assistant failed; the enquiry is `failed` and waits for the owner.
+    NeedsOwner,
 }
 
 #[derive(Debug, Serialize)]
@@ -107,10 +111,18 @@ pub async fn handle_message(
     let details = json!({ "customer_id": customer_id, "enquiry_id": enquiry_id, "text": text });
     audit::record(pool, Actor::Customer, "chat.received", &details).await?;
 
-    let (reply_text, state) = match draft_quote(client, pool, enquiry_id).await? {
-        Outcome::Clarify { question } => (question, ChatState::Clarifying),
-        Outcome::Quoted { .. } => (ACK_TEXT.to_owned(), ChatState::AwaitingApproval),
-        Outcome::NoQuote { .. } => (NO_MATCH_TEXT.to_owned(), ChatState::NoMatch),
+    let (reply_text, state) = match draft_quote(client, pool, enquiry_id).await {
+        Ok(Outcome::Clarify { question }) => (question, ChatState::Clarifying),
+        Ok(Outcome::Quoted { .. }) => (ACK_TEXT.to_owned(), ChatState::AwaitingApproval),
+        Ok(Outcome::NoQuote { .. }) => (NO_MATCH_TEXT.to_owned(), ChatState::NoMatch),
+        // The model or Groq failed even after retries: the enquiry is already `failed` and
+        // logged; the customer is told a person will follow up instead of getting nothing.
+        Err(e @ (FlowError::Parse(_) | FlowError::Agent(_))) => {
+            let details = json!({ "enquiry_id": enquiry_id, "error": e.to_string() });
+            audit::record(pool, Actor::Agent, "recovery.handoff", &details).await?;
+            (HANDOFF_TEXT.to_owned(), ChatState::NeedsOwner)
+        }
+        Err(e) => return Err(e.into()),
     };
     let reply = chat::add_message(
         pool,
@@ -550,5 +562,32 @@ mod tests {
             resolve_customer(&pool, None, None, None).await,
             Err(ChannelError::MissingCustomer)
         ));
+    }
+
+    #[tokio::test]
+    async fn assistant_failure_hands_off_to_the_owner() {
+        use crate::test_util::status;
+        let pool = seeded("handoff").await;
+        let (_, client) = mock_chat(vec![status(503, "service_unavailable")]).await;
+        let r = handle_message(&client, &pool, 1, "Need 10 LED bulb 9W")
+            .await
+            .unwrap();
+        assert_eq!(r.state, ChatState::NeedsOwner);
+        assert_eq!(r.reply.unwrap().text, HANDOFF_TEXT);
+        let e = enquiry::get_enquiry(&pool, r.enquiry_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(e.status, "failed");
+        let actions: Vec<_> = audit::list(&pool, 5)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.action)
+            .collect();
+        assert!(
+            actions.contains(&"recovery.handoff".to_owned()),
+            "{actions:?}"
+        );
     }
 }
