@@ -36,6 +36,20 @@
       <label for="shop_name">Shop name <span class="source" data-source="shop_name"></span></label>
       <input id="shop_name" name="shop_name" type="text" />
 
+      <h3>WhatsApp (Twilio, optional)</h3>
+      <p>Set the webhook in Twilio to <code>PUBLIC URL/api/whatsapp/webhook</code>. Messages are only accepted with a valid Twilio signature.</p>
+      <label for="twilio_account_sid">Account SID <span class="source" data-source="twilio_account_sid"></span></label>
+      <input id="twilio_account_sid" name="twilio_account_sid" type="text" placeholder="AC..." />
+
+      <label for="twilio_auth_token">Auth token <span class="source" data-source="twilio_auth_token"></span></label>
+      <input id="twilio_auth_token" name="twilio_auth_token" type="password" autocomplete="off" />
+
+      <label for="twilio_whatsapp_from">WhatsApp sender <span class="source" data-source="twilio_whatsapp_from"></span></label>
+      <input id="twilio_whatsapp_from" name="twilio_whatsapp_from" type="text" placeholder="whatsapp:+14155238886" />
+
+      <label for="public_base_url">Public URL of this server <span class="source" data-source="public_base_url"></span></label>
+      <input id="public_base_url" name="public_base_url" type="url" placeholder="https://your-tunnel.ngrok.app" />
+
       <div class="row">
         <button type="submit">Save</button>
         <button type="button" id="clear-key">Remove saved API key</button>
