@@ -157,6 +157,15 @@ pub async fn create_quote(
     })
 }
 
+/// Current status of a quote, or `None` if it does not exist.
+pub async fn quote_status(pool: &SqlitePool, id: i64) -> Result<Option<String>, DbError> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT status FROM quotes WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.map(|(s,)| s))
+}
+
 /// Move a quote to `status` (a schema CHECK value: draft, pending_approval, approved, sent,
 /// rejected, superseded). Returns false if the quote does not exist.
 pub async fn set_quote_status(pool: &SqlitePool, id: i64, status: &str) -> Result<bool, DbError> {

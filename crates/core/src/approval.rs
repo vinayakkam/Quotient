@@ -30,7 +30,9 @@ impl ActionType {
     }
 }
 
-/// The owner's decision. An edit replaces the payload; the agent re-plans from it.
+/// The owner's decision. An edit is merged into the payload (JSON merge patch: its keys
+/// replace the same keys, arrays whole, other keys such as ids are kept); the agent
+/// re-plans from the result.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "decision", rename_all = "snake_case")]
 pub enum Decision {
@@ -181,20 +183,26 @@ pub async fn decide(
     // IMMEDIATE takes the write lock now, so the read below and the update cannot
     // interleave with another decision on the same approval.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let current: Row =
-        sqlx::query_as(concat!("SELECT ", columns!(), " FROM approvals WHERE id = ?"))
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(ApprovalError::NotFound(id))?;
+    let current: Row = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM approvals WHERE id = ?"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApprovalError::NotFound(id))?;
     if current.status != "pending" {
-        return Err(ApprovalError::AlreadyDecided { id, status: current.status });
+        return Err(ApprovalError::AlreadyDecided {
+            id,
+            status: current.status,
+        });
     }
     let before: Approval = current.into();
 
     let a: Approval = sqlx::query_as::<_, Row>(concat!(
         "UPDATE approvals
-         SET status = ?, payload_json = COALESCE(?, payload_json), owner_note = ?,
+         SET status = ?, payload_json = COALESCE(json_patch(payload_json, ?), payload_json), owner_note = ?,
              decided_at = datetime('now')
          WHERE id = ?
          RETURNING ",
@@ -226,7 +234,13 @@ pub async fn decide(
         let order = order::reserve_stock(&mut tx, quote_id).await?;
         details["order_id"] = json!(order.id);
     }
-    audit::record(&mut *tx, Actor::Owner, &format!("approval.{}", a.status), &details).await?;
+    audit::record(
+        &mut *tx,
+        Actor::Owner,
+        &format!("approval.{}", a.status),
+        &details,
+    )
+    .await?;
     tx.commit().await?;
     Ok(a)
 }
@@ -249,8 +263,15 @@ mod tests {
 
     /// A draft quote for seed enquiry 1: `qty` of product 14 (10 in stock).
     async fn quote_id(pool: &SqlitePool, qty: i64) -> i64 {
-        let line = crate::quote::LineInput { product_id: 14, qty, unit_price_paise: None };
-        crate::quote::create_quote(pool, 1, &[line]).await.unwrap().id
+        let line = crate::quote::LineInput {
+            product_id: 14,
+            qty,
+            unit_price_paise: None,
+        };
+        crate::quote::create_quote(pool, 1, &[line])
+            .await
+            .unwrap()
+            .id
     }
 
     #[tokio::test]
@@ -279,12 +300,16 @@ mod tests {
         assert_eq!(a.status, "approved");
         assert!(a.decided_at.is_some());
         // Approving the quote reserved its stock and opened the order.
-        assert_eq!(crate::catalog::check_stock(&pool, 14).await.unwrap(), Some(6));
-        let (order_status,): (String,) = sqlx::query_as("SELECT status FROM orders WHERE quote_id = ?")
-            .bind(q)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        assert_eq!(
+            crate::catalog::check_stock(&pool, 14).await.unwrap(),
+            Some(6)
+        );
+        let (order_status,): (String,) =
+            sqlx::query_as("SELECT status FROM orders WHERE quote_id = ?")
+                .bind(q)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(order_status, "open");
 
         let b = decide(
@@ -322,7 +347,10 @@ mod tests {
         // Each request and decision is in the audit log; edit keeps the old payload.
         let mut log = crate::audit::list(&pool, 50).await.unwrap();
         log.reverse();
-        let actions: Vec<_> = log.iter().map(|e| (e.actor.as_str(), e.action.as_str())).collect();
+        let actions: Vec<_> = log
+            .iter()
+            .map(|e| (e.actor.as_str(), e.action.as_str()))
+            .collect();
         assert_eq!(
             actions,
             [
@@ -350,24 +378,42 @@ mod tests {
         let err = decide(&pool, a.id, Decision::Approve { note: None }).await;
         assert!(matches!(
             err,
-            Err(ApprovalError::Order(OrderError::InsufficientStock { available: 10, .. }))
+            Err(ApprovalError::Order(OrderError::InsufficientStock {
+                available: 10,
+                ..
+            }))
         ));
-        assert_eq!(get_approval(&pool, a.id).await.unwrap().unwrap().status, "pending");
-        assert_eq!(crate::catalog::check_stock(&pool, 14).await.unwrap(), Some(10));
+        assert_eq!(
+            get_approval(&pool, a.id).await.unwrap().unwrap().status,
+            "pending"
+        );
+        assert_eq!(
+            crate::catalog::check_stock(&pool, 14).await.unwrap(),
+            Some(10)
+        );
         // The failed approval left no owner entry in the audit log.
         let log = crate::audit::list(&pool, 50).await.unwrap();
         assert!(log.iter().all(|e| e.actor != "owner"));
         // The owner can still reject it.
-        decide(&pool, a.id, Decision::Reject { reason: "out of stock".into() })
-            .await
-            .unwrap();
+        decide(
+            &pool,
+            a.id,
+            Decision::Reject {
+                reason: "out of stock".into(),
+            },
+        )
+        .await
+        .unwrap();
 
         let b = request_approval(&pool, ActionType::SendQuote, &json!({}))
             .await
             .unwrap();
         let err = decide(&pool, b.id, Decision::Approve { note: None }).await;
         assert!(matches!(err, Err(ApprovalError::Invalid(_))));
-        assert_eq!(get_approval(&pool, b.id).await.unwrap().unwrap().status, "pending");
+        assert_eq!(
+            get_approval(&pool, b.id).await.unwrap().unwrap().status,
+            "pending"
+        );
     }
 
     #[tokio::test]
@@ -427,5 +473,31 @@ mod tests {
         assert_eq!(d, Decision::Reject { reason: "x".into() });
         let d: Decision = serde_json::from_value(json!({"decision": "approve"})).unwrap();
         assert_eq!(d, Decision::Approve { note: None });
+    }
+
+    #[tokio::test]
+    async fn edit_merges_into_payload_and_keeps_ids() {
+        let pool = db("approval-edit-merge").await;
+        let a = request_approval(
+            &pool,
+            ActionType::Discount,
+            &json!({"enquiry_id": 1, "quote_id": 2, "lines": [{"product_id": 1, "qty": 5}]}),
+        )
+        .await
+        .unwrap();
+        let edited = decide(
+            &pool,
+            a.id,
+            Decision::Edit {
+                payload: json!({"lines": [{"product_id": 1, "qty": 3, "unit_price_paise": 100}]}),
+                note: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            edited.payload,
+            json!({"enquiry_id": 1, "quote_id": 2, "lines": [{"product_id": 1, "qty": 3, "unit_price_paise": 100}]})
+        );
     }
 }
