@@ -78,12 +78,12 @@ Every agent action and owner decision is written to `audit_log`.
 
 ## 7. Stack
 
-- **Backend:** Python, FastAPI, SQLite.
-- **Agent:** Claude API tool-use loop (`anthropic` SDK).
+- **Backend:** Rust, axum, tokio, SQLite (`crates/server`, `crates/core`).
+- **Agent:** Claude Messages API tool-use loop over HTTP (`crates/agent`).
 - **Channel:** simulated chat endpoint first; Twilio WhatsApp sandbox as stretch.
 - **Documents:** PDF quote generation; UPI deep link + QR code.
-- **Scheduler:** background task loop for follow-ups (demo delay in minutes).
-- **UI:** minimal HTML pages (chat simulator, approval queue, orders, audit log). Styling only after the core loop works.
+- **Scheduler:** tokio background task for follow-ups (demo delay in minutes).
+- **UI:** TypeScript + Vite (`web/`), minimal pages (chat simulator, approval queue, orders, audit log). Styling only after the core loop works.
 
 ## 8. Priorities
 
@@ -96,7 +96,7 @@ Every agent action and owner decision is written to `audit_log`.
 | Hours | Milestone |
 |---|---|
 | 0–2 | Repo setup, data model, seed catalog (~30 products) and customers |
-| 2–7 | Agent loop, tools, enquiry parsing; works from a CLI/test script |
+| 2–7 | Agent loop, tools, enquiry parsing; works from a CLI test binary |
 | 7–11 | Approval queue API, quote creation, stock reservation, audit log |
 | 11–14 | Quote PDF, UPI link + QR, send_message via simulated chat |
 | 14–17 | Follow-up scheduler, payment confirmation, error-recovery paths |

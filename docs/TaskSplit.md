@@ -12,12 +12,12 @@ Rules:
 
 | ID | Task | Branch | Depends on |
 |---|---|---|---|
-| P1/T1 | Project skeleton: FastAPI app, config, `.env.example` for API key | `p1/t1-project-skeleton` | — |
+| P1/T1 | Project skeleton: Rust workspace, axum server, TypeScript web client, `.env.example` | `p1/t1-project-skeleton` | — |
 | P1/T2 | Claude API client wrapper with retry and timeout | `p1/t2-llm-client` | P1/T1 |
 | P1/T3 | Tool-use agent loop: call model, run tool, return result, repeat | `p1/t3-agent-loop` | P1/T2 |
 | P1/T4 | `parse_enquiry` with structured output and schema validation | `p1/t4-parse-enquiry` | P1/T3 |
 | P1/T5 | Wire tool definitions to P2's DB functions | `p1/t5-tool-wiring` | P1/T3, P2/T3, P2/T4 |
-| P1/T6 | CLI test script: raw enquiry in, draft quote out | `p1/t6-cli-test` | P1/T4, P1/T5 |
+| P1/T6 | CLI test binary: raw enquiry in, draft quote out | `p1/t6-cli-test` | P1/T4, P1/T5 |
 | P1/T7 | `request_approval` pause/resume: agent waits for owner decision | `p1/t7-approval-flow` | P1/T5, P2/T5 |
 | P1/T8 | Re-plan on owner edit: recompute quote, re-draft message | `p1/t8-replan-on-edit` | P1/T7 |
 | P1/T9 | Simulated chat channel: customer message in, agent reply out | `p1/t9-chat-channel` | P1/T3 |
