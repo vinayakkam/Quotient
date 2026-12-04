@@ -4,9 +4,12 @@
 
 use qrcode::{QrCode, render::svg};
 use serde::Serialize;
+use serde_json::json;
 use sqlx::sqlite::SqlitePool;
 
 use crate::DbError;
+use crate::audit::{self, Actor};
+use crate::order::Order;
 
 /// Who gets paid: the shop's UPI id (VPA) and display name.
 #[derive(Debug, Clone)]
@@ -33,6 +36,8 @@ pub enum PaymentError {
     Cancelled(i64),
     #[error("shop UPI id {0:?} is not a valid VPA (name@bank)")]
     InvalidVpa(String),
+    #[error("payment reference must be 1 to 64 printable characters")]
+    BadReference,
     #[error(transparent)]
     Db(#[from] DbError),
 }
@@ -104,6 +109,78 @@ pub async fn create_payment_link(
     Ok(PaymentLink { order_id, amount_paise: total, upi_url, qr_svg })
 }
 
+/// The owner saw the money arrive: mark the order `paid` and `confirmed`, and close its
+/// enquiry. `reference` is the UPI transaction id (UTR) if the owner has it; it goes to the
+/// audit log. Paying twice or paying a cancelled order is refused.
+pub async fn mark_paid(
+    pool: &SqlitePool,
+    order_id: i64,
+    reference: Option<&str>,
+) -> Result<Order, PaymentError> {
+    let reference = reference.map(str::trim).filter(|r| !r.is_empty());
+    if reference.is_some_and(|r| r.len() > 64 || !r.chars().all(|c| c.is_ascii_graphic() || c == ' ')) {
+        return Err(PaymentError::BadReference);
+    }
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let (status, payment_status, enquiry_id, total): (String, String, i64, i64) = sqlx::query_as(
+        "SELECT o.status, o.payment_status, q.enquiry_id, q.total_paise
+         FROM orders o JOIN quotes q ON q.id = o.quote_id WHERE o.id = ?",
+    )
+    .bind(order_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(PaymentError::OrderNotFound(order_id))?;
+    if payment_status == "paid" {
+        return Err(PaymentError::AlreadyPaid(order_id));
+    }
+    if status == "cancelled" {
+        return Err(PaymentError::Cancelled(order_id));
+    }
+
+    let order: Order = sqlx::query_as(
+        "UPDATE orders SET payment_status = 'paid', status = 'confirmed', paid_at = datetime('now')
+         WHERE id = ?
+         RETURNING id, quote_id, status, payment_status, paid_at, created_at",
+    )
+    .bind(order_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE enquiries SET status = 'closed' WHERE id = ?")
+        .bind(enquiry_id)
+        .execute(&mut *tx)
+        .await?;
+    let details = json!({ "order_id": order_id, "amount_paise": total, "reference": reference });
+    audit::record(&mut *tx, Actor::Owner, "order.paid", &details).await?;
+
+    // Paid: nobody should be chased any more. Close waiting follow-ups and withdraw
+    // reminders still in the approval queue.
+    let followups = sqlx::query(
+        "UPDATE followups SET status = 'cancelled'
+         WHERE order_id = ? AND status IN ('scheduled', 'drafted')",
+    )
+    .bind(order_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let withdrawn: Vec<(i64,)> = sqlx::query_as(
+        "UPDATE approvals
+         SET status = 'rejected', owner_note = 'order paid', decided_at = datetime('now')
+         WHERE action_type = 'reminder' AND status = 'pending'
+           AND json_extract(payload_json, '$.order_id') = ?
+         RETURNING id",
+    )
+    .bind(order_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if followups > 0 || !withdrawn.is_empty() {
+        let ids: Vec<i64> = withdrawn.into_iter().map(|(id,)| id).collect();
+        let details = json!({ "order_id": order_id, "followups": followups, "reminder_approvals": ids });
+        audit::record(&mut *tx, Actor::System, "followup.cancelled", &details).await?;
+    }
+    tx.commit().await?;
+    Ok(order)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +245,76 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(create_payment_link(&pool, id, &payee()).await, Err(PaymentError::AlreadyPaid(_))));
+    }
+
+    #[tokio::test]
+    async fn mark_paid_confirms_once_and_closes_enquiry() {
+        let (pool, id) = order("pay-mark").await;
+        let o = mark_paid(&pool, id, Some(" 412345678901 ")).await.unwrap();
+        assert_eq!((o.status.as_str(), o.payment_status.as_str()), ("confirmed", "paid"));
+        assert!(o.paid_at.is_some());
+        let (enquiry,): (String,) = sqlx::query_as("SELECT status FROM enquiries WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(enquiry, "closed");
+        let log = audit::list(&pool, 1).await.unwrap();
+        assert_eq!((log[0].actor.as_str(), log[0].action.as_str()), ("owner", "order.paid"));
+        assert_eq!(log[0].details["reference"], "412345678901");
+        assert_eq!(log[0].details["amount_paise"], 424_800);
+
+        assert!(matches!(mark_paid(&pool, id, None).await, Err(PaymentError::AlreadyPaid(_))));
+        // No new link for a paid order either.
+        assert!(matches!(
+            create_payment_link(&pool, id, &payee()).await,
+            Err(PaymentError::AlreadyPaid(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn mark_paid_cancels_followups_and_pending_reminders() {
+        let (pool, id) = order("pay-mark-fu").await;
+        let drafted = crate::followup::schedule_followup(&pool, id, 0).await.unwrap();
+        let later = crate::followup::schedule_followup(&pool, id, 60).await.unwrap();
+        crate::followup::draft_due(&pool).await.unwrap();
+        let reminder = crate::approval::list_pending(&pool).await.unwrap().remove(0);
+        assert_eq!(reminder.action_type, "reminder");
+
+        mark_paid(&pool, id, None).await.unwrap();
+
+        let states: Vec<_> = crate::followup::list_for_order(&pool, id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.id, f.status))
+            .collect();
+        assert_eq!(states, [(drafted.id, "cancelled".into()), (later.id, "cancelled".into())]);
+        let r = crate::approval::get_approval(&pool, reminder.id).await.unwrap().unwrap();
+        assert_eq!((r.status.as_str(), r.owner_note.as_deref()), ("rejected", Some("order paid")));
+        let log = audit::list(&pool, 1).await.unwrap();
+        assert_eq!(log[0].action, "followup.cancelled");
+        assert_eq!(log[0].details["reminder_approvals"], json!([reminder.id]));
+    }
+
+    #[tokio::test]
+    async fn mark_paid_refuses_missing_cancelled_and_bad_reference() {
+        let (pool, id) = order("pay-mark-bad").await;
+        assert!(matches!(mark_paid(&pool, 999, None).await, Err(PaymentError::OrderNotFound(999))));
+        let long = "x".repeat(65);
+        assert!(matches!(mark_paid(&pool, id, Some(&long)).await, Err(PaymentError::BadReference)));
+        assert!(matches!(mark_paid(&pool, id, Some("ref\n1")).await, Err(PaymentError::BadReference)));
+        sqlx::query("UPDATE orders SET status = 'cancelled' WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(matches!(mark_paid(&pool, id, None).await, Err(PaymentError::Cancelled(_))));
+        let (paid,): (String,) = sqlx::query_as("SELECT payment_status FROM orders WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(paid, "unpaid");
     }
 
     #[test]
