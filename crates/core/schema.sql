@@ -91,3 +91,18 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at);
+
+-- Customer chat thread (simulated channel; WhatsApp later). Attachments are filled when
+-- an approved quote is sent (quote PDF, UPI link and QR).
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id           INTEGER PRIMARY KEY,
+    customer_id  INTEGER NOT NULL REFERENCES customers(id),
+    direction    TEXT    NOT NULL CHECK (direction IN ('in', 'out')),
+    text         TEXT    NOT NULL,
+    enquiry_id   INTEGER REFERENCES enquiries(id),
+    pdf_url      TEXT,
+    upi_url      TEXT,
+    qr_url       TEXT,
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_chat_customer ON chat_messages(customer_id, id);

@@ -62,6 +62,20 @@ pub async fn update_enquiry(
     Ok(done.rows_affected() == 1)
 }
 
+/// The customer's most recent enquiry waiting for their answer (status `clarifying`).
+pub async fn open_clarifying(
+    pool: &SqlitePool,
+    customer_id: i64,
+) -> Result<Option<Enquiry>, DbError> {
+    sqlx::query_as(
+        "SELECT id, customer_id, raw_text, parsed_json, status FROM enquiries
+         WHERE customer_id = ? AND status = 'clarifying' ORDER BY id DESC LIMIT 1",
+    )
+    .bind(customer_id)
+    .fetch_optional(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,5 +121,13 @@ mod tests {
             "unknown customer"
         );
         assert_eq!(get_enquiry(&pool, 9999).await.unwrap(), None);
+
+        assert_eq!(open_clarifying(&pool, 1).await.unwrap(), None);
+        let vague = create_enquiry(&pool, 1, "blue pipe").await.unwrap();
+        update_enquiry(&pool, vague, "clarifying", None)
+            .await
+            .unwrap();
+        assert_eq!(open_clarifying(&pool, 1).await.unwrap().unwrap().id, vague);
+        assert_eq!(open_clarifying(&pool, 2).await.unwrap(), None);
     }
 }

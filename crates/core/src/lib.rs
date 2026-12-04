@@ -7,6 +7,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 pub mod approval;
 pub mod audit;
 pub mod catalog;
+pub mod chat;
+pub mod customer;
 pub mod enquiry;
 pub mod order;
 pub mod quote;
@@ -70,6 +72,7 @@ mod tests {
             [
                 "approvals",
                 "audit_log",
+                "chat_messages",
                 "customers",
                 "enquiries",
                 "followups",
