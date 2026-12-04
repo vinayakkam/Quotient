@@ -11,7 +11,7 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11"
-libsql = { version = "0.9", default-features = false, features = ["core", "remote"] }
+libsql = { version = "0.9", default-features = false, features = ["core", "remote", "tls"] }
 quotient-derive = { version = "0.1.0", path = "../derive" }
 thiserror = "2.0.21"
 png = "0.17"
