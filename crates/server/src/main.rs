@@ -16,6 +16,7 @@ use quotient_core::{
 use serde_json::json;
 
 mod chat;
+mod scheduler;
 
 #[tokio::main]
 async fn main() {
@@ -51,6 +52,7 @@ async fn main() {
     if payee.is_none() {
         tracing::warn!("payment links disabled: SHOP_UPI_ID not set");
     }
+    tokio::spawn(scheduler::run(db.clone(), scheduler::Config::from_env()));
     let app = app(db.clone())
         .merge(payment_router(db.clone(), payee))
         .merge(chat::router(db, llm));
@@ -238,7 +240,8 @@ mod tests {
         let a = request_approval(&db, ActionType::SendQuote, &json!({ "quote_id": fits })).await.unwrap();
         let b = request_approval(&db, ActionType::Discount, &json!({"pct": 10})).await.unwrap();
         let c = request_approval(&db, ActionType::SendQuote, &json!({ "quote_id": short })).await.unwrap();
-        let app = app(db.clone());
+        tokio::spawn(scheduler::run(db.clone(), scheduler::Config::from_env()));
+    let app = app(db.clone());
 
         // Approving a quote without enough stock: 409, approval still pending.
         let uri = format!("/api/approvals/{}/decision", c.id);

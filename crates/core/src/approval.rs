@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::sqlite::SqlitePool;
+use sqlx::sqlite::{SqliteConnection, SqlitePool};
 
 use crate::DbError;
 use crate::audit::{self, Actor};
@@ -115,17 +115,28 @@ pub async fn request_approval(
     payload: &Value,
 ) -> Result<Approval, DbError> {
     let mut tx = pool.begin().await?;
+    let a = request_approval_in(&mut tx, Actor::Agent, action_type, payload).await?;
+    tx.commit().await?;
+    Ok(a)
+}
+
+/// `request_approval` on the caller's connection or transaction, logged as `actor`.
+pub async fn request_approval_in(
+    conn: &mut SqliteConnection,
+    actor: Actor,
+    action_type: ActionType,
+    payload: &Value,
+) -> Result<Approval, DbError> {
     let row: Row = sqlx::query_as(concat!(
         "INSERT INTO approvals (action_type, payload_json) VALUES (?, ?) RETURNING ",
         columns!()
     ))
     .bind(action_type.as_str())
     .bind(payload.to_string())
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut *conn)
     .await?;
     let details = json!({ "approval_id": row.id, "action_type": action_type.as_str() });
-    audit::record(&mut *tx, Actor::Agent, "approval.requested", &details).await?;
-    tx.commit().await?;
+    audit::record(&mut *conn, actor, "approval.requested", &details).await?;
     Ok(row.into())
 }
 
@@ -233,6 +244,16 @@ pub async fn decide(
             .ok_or(ApprovalError::Invalid("send_quote payload has no quote_id"))?;
         let order = order::reserve_stock(&mut tx, quote_id).await?;
         details["order_id"] = json!(order.id);
+    }
+    // A rejected reminder is not sent: its follow-up is closed.
+    if a.status == "rejected"
+        && a.action_type == "reminder"
+        && let Some(followup_id) = a.payload["followup_id"].as_i64()
+    {
+        sqlx::query("UPDATE followups SET status = 'cancelled' WHERE id = ?")
+            .bind(followup_id)
+            .execute(&mut *tx)
+            .await?;
     }
     audit::record(
         &mut *tx,

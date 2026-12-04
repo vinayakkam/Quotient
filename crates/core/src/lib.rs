@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod chat;
 pub mod customer;
 pub mod enquiry;
+pub mod followup;
 pub mod order;
 pub mod payment;
 pub mod pdf;
