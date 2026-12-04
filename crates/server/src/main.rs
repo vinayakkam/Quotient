@@ -11,7 +11,7 @@ use quotient_core::{
     audit::{self, AuditEntry},
     metrics::{self, Metrics},
     payment::{self, Payee, PaymentError, PaymentLink},
-    pdf, settings,
+    followup, pdf, settings,
     order::{Order, OrderError},
 };
 use serde_json::json;
@@ -247,6 +247,13 @@ async fn decide(
         && let Err(e) = quotient_agent::on_decision(&db, id, settings::payee(&db).await?.as_ref()).await
     {
         tracing::warn!("approval {id}: follow-up after decision failed: {e}");
+    }
+    // An approved or edited payment reminder goes to the customer's chat.
+    if decided.action_type == "reminder"
+        && matches!(decided.status.as_str(), "approved" | "edited")
+        && let Err(e) = followup::send_reminder(&db, id, settings::payee(&db).await?.as_ref()).await
+    {
+        tracing::warn!("approval {id}: sending the reminder failed: {e}");
     }
     Ok(Json(decided))
 }
