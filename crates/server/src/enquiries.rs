@@ -240,9 +240,8 @@ async fn create(
             }
             id
         }
-        (None, Some(_), _) => resolve_customer(&s.db, None, phone, name)
-            .await
-            .map_err(|e| bad(e.to_string()))?,
+        // A bad number is a 400; a database failure stays a plain 500 (ChannelError -> ApiError).
+        (None, Some(_), _) => resolve_customer(&s.db, None, phone, name).await?,
         (None, None, Some(name)) => {
             let c = customer::create_walk_in(&s.db, name).await?;
             let details = json!({ "customer_id": c.id, "name": c.name });
