@@ -63,7 +63,7 @@ In settings on the laptop, card **Web app**: set **Public web app URL** to
 
 | Who | Open | Notes |
 |---|---|---|
-| Owner, any device | `https://<project>.vercel.app/owner.html` | Enter `OWNER_TOKEN` once per browser. Install with the *Install* button (Android, desktop Chrome or Edge) or Share → Add to Home Screen (iPhone). |
+| Owner, any device | `https://<project>.vercel.app/dashboard.html` | Enter `OWNER_TOKEN` once per browser. Install with the *Install* button (Android, desktop Chrome or Edge) or Share → Add to Home Screen (iPhone). |
 | Customer | The link from *Customer link* on the chat page | No token or login. Installs as the shop's chat app and opens straight into that conversation. |
 | Settings | `http://localhost:5173/` on the laptop only | Changing settings through Vercel is refused on purpose. |
 
