@@ -157,6 +157,32 @@ pub async fn create_quote(
     })
 }
 
+/// All quotes for an enquiry, oldest first (later ones supersede earlier ones).
+pub async fn quotes_for_enquiry(pool: &SqlitePool, enquiry_id: i64) -> Result<Vec<Quote>, DbError> {
+    let rows: Vec<(i64, String, i64, i64, i64, String)> = sqlx::query_as(
+        "SELECT id, lines_json, subtotal_paise, tax_paise, total_paise, status
+         FROM quotes WHERE enquiry_id = ? ORDER BY id",
+    )
+    .bind(enquiry_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, lines, subtotal_paise, tax_paise, total_paise, status)| Quote {
+                id,
+                enquiry_id,
+                // Only create_quote writes lines_json, always from Vec<QuoteLine>.
+                lines: serde_json::from_str(&lines).unwrap_or_default(),
+                subtotal_paise,
+                tax_paise,
+                total_paise,
+                status,
+            },
+        )
+        .collect())
+}
+
 /// Current status of a quote, or `None` if it does not exist.
 pub async fn quote_status(pool: &SqlitePool, id: i64) -> Result<Option<String>, DbError> {
     let row: Option<(String,)> = sqlx::query_as("SELECT status FROM quotes WHERE id = ?")
@@ -322,5 +348,15 @@ mod tests {
             set_quote_status(&pool, q.id, "bogus").await.is_err(),
             "CHECK constraint"
         );
+    }
+
+    #[tokio::test]
+    async fn quotes_for_enquiry_round_trip() {
+        let pool = seeded("quotes-for-enquiry").await;
+        let a = create_quote(&pool, 2, &[line(1, 2)]).await.unwrap();
+        let b = create_quote(&pool, 2, &[line(7, 3)]).await.unwrap();
+        let qs = quotes_for_enquiry(&pool, 2).await.unwrap();
+        assert_eq!(qs, vec![a, b]);
+        assert!(quotes_for_enquiry(&pool, 999).await.unwrap().is_empty());
     }
 }
