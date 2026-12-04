@@ -26,6 +26,12 @@ Check: `curl localhost:3000/api/health` returns `ok`.
 
 The server also runs the payment follow-up scheduler: an unpaid order gets a reminder drafted into the approval queue `FOLLOWUP_DELAY_MINUTES` after it was created (default 2, for the demo). Set `SHOP_UPI_ID` to enable payment links. When the money arrives, the owner confirms the order with `POST /api/orders/{id}/paid` (body `{}` or `{"reference": "<UPI transaction id>"}`), which also stops its reminders.
 
+The five demo scenarios from the plan run end to end through the API, with the model mocked, in one test:
+
+```sh
+cargo test -p quotient-server e2e
+```
+
 `GET /api/metrics` shows the demo numbers: time per enquiry and minutes saved against a manual baseline (`METRICS_BASELINE_MINUTES`, default 12), actions done automatically against those the owner approved, errors recovered, and orders and revenue.
 
 Try the agent from the command line (needs `GROQ_API_KEY`; uses the demo data):
