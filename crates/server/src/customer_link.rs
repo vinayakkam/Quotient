@@ -20,7 +20,7 @@
 use std::sync::Arc;
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Path, State, rejection::JsonRejection},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
@@ -37,6 +37,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::ApiError;
+use crate::access::ShopTag;
 use crate::limit::RateLimit;
 
 #[derive(Clone)]
@@ -86,10 +87,24 @@ fn rewrite(token: &str, mut m: ChatMessage) -> ChatMessage {
     m
 }
 
-async fn create(State(s): State<LinkState>, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
+/// The token as customers see it: in multi-shop mode prefixed with the shop (`s3-<hex>`),
+/// so the tenant layer can route the link to the right shop.
+fn public_token(tag: &Option<Extension<ShopTag>>, token: &str) -> String {
+    match tag {
+        Some(Extension(t)) => t.link_token(token),
+        None => token.to_owned(),
+    }
+}
+
+async fn create(
+    State(s): State<LinkState>,
+    tag: Option<Extension<ShopTag>>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
     let token = customer::new_link(&s.db, id)
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("customer {id} not found")))?;
+    let token = public_token(&tag, &token);
     let path = format!("/chat.html?c={token}");
     // Full link when the public web app address (Vercel) is set; else the page uses its own.
     let url = settings::lookup(&s.db, settings::PUBLIC_APP_URL, "PUBLIC_APP_URL")
@@ -106,13 +121,17 @@ async fn revoke(State(s): State<LinkState>, Path(id): Path<i64>) -> Result<Statu
     }
 }
 
-async fn me(State(s): State<LinkState>, Path(token): Path<String>) -> Result<Json<Value>, ApiError> {
+async fn me(
+    State(s): State<LinkState>,
+    tag: Option<Extension<ShopTag>>,
+    Path(token): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     let c = customer_for(&s.db, &token).await?;
     let shop = settings::shop(&s.db).await?;
     let messages: Vec<ChatMessage> = chat::list_messages(&s.db, c.id)
         .await?
         .into_iter()
-        .map(|m| rewrite(&token, m))
+        .map(|m| rewrite(&public_token(&tag, &token), m))
         .collect();
     Ok(Json(json!({
         "customer": { "name": c.name },
@@ -128,6 +147,7 @@ struct Inbound {
 
 async fn send(
     State(s): State<LinkState>,
+    tag: Option<Extension<ShopTag>>,
     Path(token): Path<String>,
     body: Result<Json<Inbound>, JsonRejection>,
 ) -> Result<Json<ChatReply>, ApiError> {
@@ -149,7 +169,7 @@ async fn send(
         })?,
     };
     let mut reply = handle_message(&llm, &s.db, c.id, &m.message).await?;
-    reply.reply = reply.reply.map(|r| rewrite(&token, r));
+    reply.reply = reply.reply.map(|r| rewrite(&public_token(&tag, &token), r));
     Ok(Json(reply))
 }
 
@@ -263,10 +283,14 @@ async fn owner_quote(State(s): State<LinkState>, Path(id): Path<i64>) -> Result<
 
 /// Web app manifest for the customer's chat: installing it opens this customer's chat
 /// directly, on Android and iPhone alike (no shared storage needed).
-async fn manifest(State(s): State<LinkState>, Path(token): Path<String>) -> Result<Response, ApiError> {
+async fn manifest(
+    State(s): State<LinkState>,
+    tag: Option<Extension<ShopTag>>,
+    Path(token): Path<String>,
+) -> Result<Response, ApiError> {
     customer_for(&s.db, &token).await?;
     let shop = settings::shop(&s.db).await?;
-    let start = format!("/chat.html?c={token}");
+    let start = format!("/chat.html?c={}", public_token(&tag, &token));
     let short: String = shop.name.chars().take(12).collect();
     let body = json!({
         "id": start,

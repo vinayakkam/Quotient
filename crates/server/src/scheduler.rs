@@ -52,21 +52,7 @@ pub async fn run_once(db: &SqlitePool, delay_minutes: i64) -> Result<Vec<Drafted
     Ok(drafted)
 }
 
-/// Run `run_once` forever. A failed pass is logged and retried on the next tick.
-pub async fn run(db: SqlitePool, config: Config) {
-    tracing::info!(
-        "follow-up scheduler: reminders {} min after an order, checked every {:?}",
-        config.delay_minutes,
-        config.tick
-    );
-    let mut ticker = tokio::time::interval(config.tick);
-    loop {
-        ticker.tick().await;
-        if let Err(e) = run_once(&db, config.delay_minutes).await {
-            tracing::error!("follow-up scheduler pass failed: {e}");
-        }
-    }
-}
+// The timer that calls `run_once` for every shop is tenants::run_scheduler.
 
 #[cfg(test)]
 mod tests {

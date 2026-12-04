@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
 use axum::{
-    Json, Router,
-    extract::{ConnectInfo, State, rejection::JsonRejection},
+    Extension, Json, Router,
+    extract::{ConnectInfo, State, rejection::{ExtensionRejection, JsonRejection}},
     http::{HeaderMap, StatusCode},
     routing::get,
 };
@@ -26,7 +26,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::ApiError;
-use crate::access::is_direct_local;
+use crate::access::{Authenticated, is_direct_local};
 
 pub fn router(db: SqlitePool) -> Router {
     Router::new()
@@ -42,8 +42,13 @@ struct Field {
     source: Option<&'static str>,
 }
 
-fn local_only(peer: SocketAddr, headers: &HeaderMap) -> Result<(), ApiError> {
-    if is_direct_local(Some(peer), headers) {
+/// Signed-in shop owners (multi-shop mode) or, in single-shop mode, this machine only.
+fn local_only(
+    peer: Result<ConnectInfo<SocketAddr>, ExtensionRejection>,
+    auth: Option<Extension<Authenticated>>,
+    headers: &HeaderMap,
+) -> Result<(), ApiError> {
+    if auth.is_some() || is_direct_local(peer.ok().map(|ConnectInfo(p)| p), headers) {
         Ok(())
     } else {
         Err(ApiError(
@@ -94,20 +99,22 @@ async fn current(db: &SqlitePool) -> Result<BTreeMap<&'static str, Field>, ApiEr
 
 async fn read(
     State(db): State<SqlitePool>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    peer: Result<ConnectInfo<SocketAddr>, ExtensionRejection>,
+    auth: Option<Extension<Authenticated>>,
     headers: HeaderMap,
 ) -> Result<Json<BTreeMap<&'static str, Field>>, ApiError> {
-    local_only(peer, &headers)?;
+    local_only(peer, auth, &headers)?;
     Ok(Json(current(&db).await?))
 }
 
 async fn write(
     State(db): State<SqlitePool>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    peer: Result<ConnectInfo<SocketAddr>, ExtensionRejection>,
+    auth: Option<Extension<Authenticated>>,
     headers: HeaderMap,
     body: Result<Json<BTreeMap<String, Value>>, JsonRejection>,
 ) -> Result<Json<BTreeMap<&'static str, Field>>, ApiError> {
-    local_only(peer, &headers)?;
+    local_only(peer, auth, &headers)?;
     let Json(body) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
 
     // Validate everything before saving anything.

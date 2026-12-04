@@ -72,6 +72,7 @@ fn valid_signature(
     twilio: &Twilio,
     headers: &HeaderMap,
     params: &BTreeMap<String, String>,
+    path: &str,
 ) -> bool {
     let Some(given) = headers
         .get("x-twilio-signature")
@@ -79,7 +80,7 @@ fn valid_signature(
     else {
         return false;
     };
-    let url = format!("{}{PATH}", twilio.public_base_url.trim_end_matches('/'));
+    let url = format!("{}{path}", twilio.public_base_url.trim_end_matches('/'));
     let expected = signature(&twilio.auth_token, &url, params);
     // Constant-time compare, so the signature cannot be guessed byte by byte.
     given.len() == expected.len()
@@ -112,6 +113,7 @@ fn plain(code: StatusCode, text: &str) -> Response {
 
 async fn webhook(
     State(s): State<WhatsAppState>,
+    public: Option<axum::Extension<crate::access::PublicPath>>,
     headers: HeaderMap,
     Form(params): Form<BTreeMap<String, String>>,
 ) -> Response {
@@ -128,7 +130,9 @@ async fn webhook(
             return plain(StatusCode::INTERNAL_SERVER_ERROR, "database error");
         }
     };
-    if !valid_signature(&twilio, &headers, &params) {
+    // Twilio signs the URL it called; in multi-shop mode that is the shop's own path.
+    let path = public.map_or_else(|| PATH.to_owned(), |axum::Extension(p)| p.0);
+    if !valid_signature(&twilio, &headers, &params, &path) {
         tracing::warn!("rejected WhatsApp webhook with a bad or missing Twilio signature");
         return plain(StatusCode::FORBIDDEN, "invalid signature");
     }
@@ -191,6 +195,7 @@ struct StatusQuery {
 /// Setup state for the settings page. Never returns the auth token.
 async fn status(
     State(s): State<WhatsAppState>,
+    tag: Option<axum::Extension<crate::access::ShopTag>>,
     Query(q): Query<StatusQuery>,
 ) -> Result<Json<serde_json::Value>, crate::ApiError> {
     let mut missing = Vec::new();
@@ -202,9 +207,14 @@ async fn status(
     let base = settings::lookup(&s.db, settings::PUBLIC_BASE_URL, "PUBLIC_BASE_URL")
         .await?
         .map(|(u, _)| u);
+    // In multi-shop mode each shop has its own webhook paths under /api/s/{id}.
+    let (twilio_path, meta_path) = match &tag {
+        Some(axum::Extension(t)) => (format!("{}/whatsapp/webhook", t.api_prefix()), format!("{}/whatsapp/meta", t.api_prefix())),
+        None => (PATH.to_owned(), crate::meta_whatsapp::PATH.to_owned()),
+    };
     let webhook_url = base
         .as_deref()
-        .map(|b| format!("{}{PATH}", b.trim_end_matches('/')));
+        .map(|b| format!("{}{twilio_path}", b.trim_end_matches('/')));
     let https = base.as_deref().is_none_or(|b| b.starts_with("https://"));
     let twilio = settings::twilio(&s.db).await?;
     let meta_now = settings::meta(&s.db).await?;
@@ -238,7 +248,7 @@ async fn status(
         "meta": {
             "configured": meta.is_some(),
             "missing": meta_missing,
-            "webhook_url": base.as_deref().map(|b| format!("{}{}", b.trim_end_matches('/'), crate::meta_whatsapp::PATH)),
+            "webhook_url": base.as_deref().map(|b| format!("{}{meta_path}", b.trim_end_matches('/'))),
         },
         "missing": missing,
         "webhook_url": webhook_url,
