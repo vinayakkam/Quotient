@@ -13,6 +13,8 @@ use quotient_core::{
 };
 use serde_json::json;
 
+mod chat;
+
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
@@ -33,7 +35,15 @@ async fn main() {
         .await
         .unwrap_or_else(|e| panic!("cannot bind {addr}: {e}"));
     tracing::info!("listening on {addr}");
-    axum::serve(listener, app(db)).await.expect("server error");
+    let llm = match quotient_agent::Client::from_env() {
+        Ok(c) => Some(c),
+        Err(e) => {
+            tracing::warn!("chat disabled: {e}");
+            None
+        }
+    };
+    let app = app(db.clone()).merge(chat::router(db, llm));
+    axum::serve(listener, app).await.expect("server error");
 }
 
 fn app(db: SqlitePool) -> Router {
