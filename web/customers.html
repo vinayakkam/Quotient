@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Styles load from the HTML, so a page stays readable even if a script fails. -->
+    <link rel="stylesheet" href="/src/theme.css" />
+    <link rel="stylesheet" href="/src/shell.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Quotient" />
+    <title>Customers · Quotient</title>
+    <style>
+      .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--space-4); margin-top: var(--space-3); align-items: start; }
+      @media (max-width: 900px) {
+        .split { grid-template-columns: 1fr; }
+        .split.has-detail #list-wrap { display: none; }
+      }
+      .split:not(.has-detail) #detail { display: none; }
+      .row-card { display: block; width: 100%; text-align: left; border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-2); background: var(--bg); font-weight: 400; }
+      .row-card[aria-current="true"] { border-color: var(--text); border-width: 2px; }
+      .row-card .top { display: flex; justify-content: space-between; gap: var(--space-2); }
+      .row-card .who { font-weight: 700; }
+      #detail { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); position: sticky; top: var(--space-4); }
+      #detail h2 { margin-top: 0; }
+      .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin: var(--space-3) 0; }
+      .fact { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-2) var(--space-3); }
+      .fact .v { font-weight: 700; font-variant-numeric: tabular-nums; }
+      .inline { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; margin: var(--space-2) 0; }
+      .inline input { flex: 1 1 200px; min-width: 0; }
+      .linkbox { word-break: break-all; font-family: var(--mono); font-size: 13px; background: var(--surface); padding: var(--space-2); border-radius: var(--radius); }
+      .history li { margin-bottom: var(--space-2); }
+      .empty { color: var(--muted); }
+      #flash { min-height: 1.5em; }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Pages"><a href="/dashboard.html">Dashboard</a><a href="/orders.html">Orders</a><a href="/customers.html" aria-current="page">Customers</a><a href="/catalog.html">Catalog</a><a href="/">Settings</a></nav>
+    <h1>Customers</h1>
+    <p class="meta">Who buys from you, what they asked for, and their chat link.</p>
+    <p id="flash" role="status"></p>
+    <input id="filter" type="search" placeholder="Filter by name, phone or GSTIN" aria-label="Filter customers" />
+
+    <div class="split" id="split">
+      <div id="list-wrap">
+        <p id="count" class="meta" role="status"></p>
+        <div id="list"></div>
+      </div>
+      <section id="detail" aria-live="polite" aria-labelledby="detail-h"></section>
+    </div>
+
+    <script type="module" src="/src/customers.ts"></script>
+  </body>
+</html>
