@@ -57,6 +57,31 @@ where
     Ok(())
 }
 
+/// Everything that happened to one enquiry, oldest first: entries naming the enquiry and
+/// entries for approvals filed for it (requests, decisions, follow-ups).
+pub async fn for_enquiry(pool: &SqlitePool, enquiry_id: i64) -> Result<Vec<AuditEntry>, DbError> {
+    let rows: Vec<(i64, String, String, String, String)> = sqlx::query_as(
+        "SELECT id, actor, action, details_json, created_at FROM audit_log
+         WHERE json_extract(details_json, '$.enquiry_id') = ?1
+            OR json_extract(details_json, '$.approval_id') IN
+               (SELECT id FROM approvals WHERE json_extract(payload_json, '$.enquiry_id') = ?1)
+         ORDER BY id LIMIT 500",
+    )
+    .bind(enquiry_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, actor, action, details, created_at)| AuditEntry {
+            id,
+            actor,
+            action,
+            details: serde_json::from_str(&details).unwrap_or(Value::Null),
+            created_at,
+        })
+        .collect())
+}
+
 /// Newest entries first, at most `limit`.
 pub async fn list(pool: &SqlitePool, limit: i64) -> Result<Vec<AuditEntry>, DbError> {
     let rows: Vec<(i64, String, String, String, String)> = sqlx::query_as(
