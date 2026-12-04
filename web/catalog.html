@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Quotient" />
+    <title>Catalog · Quotient</title>
+    <style>
+      section { margin-top: var(--space-6); }
+      .filters, .form { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; margin: var(--space-3) 0; }
+      .filters input[type="search"] { flex: 1 1 220px; }
+      .form input { flex: 1 1 140px; min-width: 0; }
+      .form input.wide { flex-basis: 240px; }
+      td.actions { white-space: nowrap; }
+      td.actions button { margin: 2px 0; }
+      tr.editing td { background: var(--surface); }
+      .row-form { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; padding: var(--space-1) 0; }
+      .row-form input { width: 120px; }
+      .row-form input.wide { width: 220px; }
+      .table-wrap { overflow-x: auto; }
+      .stock { display: inline-flex; gap: var(--space-2); align-items: center; }
+      #flash { min-height: 1.5em; }
+      /* Phones: each product is a card with labelled fields instead of a wide table. */
+      @media (max-width: 640px) {
+        #products-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+        #products-table, #products-table tbody, #products-table tr, #products-table td { display: block; width: 100%; }
+        #products-table tr { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
+        #products-table td { border: 0; padding: var(--space-1) 0; display: flex; justify-content: space-between; gap: var(--space-3); text-align: right; }
+        #products-table td::before { content: attr(data-label); color: var(--muted); font-size: 13px; text-align: left; }
+        #products-table td:first-child { display: block; text-align: left; font-weight: 600; }
+        #products-table td:first-child::before { content: none; }
+        #products-table td.actions { justify-content: flex-start; flex-wrap: wrap; }
+        #products-table td.actions::before { content: none; }
+        #products-table td.actions button { min-height: 44px; }
+      }
+      .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Pages"><a href="/">Settings</a><a href="/chat.html">Customer chat</a><a href="/owner.html">Owner</a><a href="/catalog.html" aria-current="page">Catalog</a><a href="/database.html">Database</a></nav>
+    <h1>Catalog</h1>
+    <p class="meta">Price, GST and HSN changes apply to new quotes; quotes already drafted keep their numbers. Every change is in the audit log.</p>
+    <p id="flash" role="status"></p>
+
+    <section aria-labelledby="products-h">
+      <h2 id="products-h" class="visually-hidden">Products</h2>
+      <div class="tabs" role="tablist" aria-label="Stock filter">
+        <button type="button" role="tab" data-stock="all" aria-selected="true">All</button>
+        <button type="button" role="tab" data-stock="low" aria-selected="false">Low stock</button>
+        <button type="button" role="tab" data-stock="out" aria-selected="false">Out of stock</button>
+      </div>
+      <div class="filters">
+        <input id="search" type="search" placeholder="Search name or SKU" aria-label="Search name or SKU" />
+        <select id="category" aria-label="Category"><option value="">All categories</option></select>
+        <span id="count" class="meta" role="status"></span>
+      </div>
+      <div class="table-wrap">
+        <table id="products-table">
+          <thead>
+            <tr>
+              <th scope="col">Product</th>
+              <th scope="col">HSN</th>
+              <th scope="col">Category</th>
+              <th scope="col" class="num">Price</th>
+              <th scope="col" class="num">GST</th>
+              <th scope="col">Stock</th>
+              <th scope="col">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="products"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="add-h">
+      <h2 id="add-h">Add product</h2>
+      <form id="add" class="form"></form>
+    </section>
+
+    <section aria-labelledby="gst-h">
+      <h2 id="gst-h">GST for a whole category</h2>
+      <p class="meta">For a slab change. Sets the rate on every product in the category.</p>
+      <form id="gst" class="form"></form>
+    </section>
+
+    <datalist id="gst-slabs">
+      <option value="0"></option><option value="0.25"></option><option value="3"></option><option value="5"></option>
+      <option value="12"></option><option value="18"></option><option value="28"></option><option value="40"></option>
+    </datalist>
+
+    <script type="module" src="/src/catalog.ts"></script>
+  </body>
+</html>

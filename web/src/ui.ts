@@ -30,11 +30,11 @@ export function input(label: string, value = "", type = "text"): HTMLInputElemen
   return i;
 }
 
-const INR = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
+const INR = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/// 453120 paise -> "₹4,531.20".
+/// 453120 paise -> "Rs 4,531.20" (docs/ui.md: Rs, Indian grouping, two decimals).
 export function rupees(paise: number): string {
-  return INR.format(paise / 100);
+  return `Rs ${INR.format(paise / 100)}`;
 }
 
 /// "18" or "0.25" (percent) -> basis points; NaN if not a number.
