@@ -78,7 +78,7 @@ body.has-shell { max-width: none; padding: 0; }
 
 .frame { display: grid; grid-template-columns: 228px minmax(0, 1fr); min-height: calc(100vh - 60px); }
 
-.sidebar { position: sticky; top: 60px; align-self: start; height: calc(100vh - 60px); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: var(--space-3); border: 0; border-right: 1px solid var(--border); }
+.sidebar { flex-wrap: nowrap; position: sticky; top: 60px; align-self: start; height: calc(100vh - 60px); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: var(--space-3); border: 0; border-right: 1px solid var(--border); }
 .sidebar .group { margin: var(--space-4) var(--space-2) var(--space-1); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 .sidebar .group:first-child { margin-top: var(--space-1); }
 
