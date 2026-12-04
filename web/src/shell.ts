@@ -2,11 +2,12 @@
 // search, notifications and theme toggle. Importing this module replaces the page's old
 // <nav aria-label="Pages"> and moves the page content into <main>.
 //
-// Slots other tasks fill in: #global-search (P2/T26), #notify-count (P1/T31).
+// #global-search is wired by search.ts (P2/T26); #notify-count by notify.ts (P1/T31).
 
 import "./shell.css";
 import { askPermissionOnce, startNotifications } from "./notify";
 import { installButton } from "./pwa";
+import { attachSearch } from "./search";
 import { cycleTheme, savedTheme, type Theme } from "./theme";
 
 type Link = { label: string; href: string; icon: keyof typeof ICONS };
@@ -153,6 +154,7 @@ function topBar() {
   input.placeholder = "Search enquiries, orders, customers or products";
   input.setAttribute("aria-label", "Search");
   search.append(icon("search"), input);
+  attachSearch(input);
 
   const bell = make("a", "icon-button bell");
   bell.href = "/approvals.html";
