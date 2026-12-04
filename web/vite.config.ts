@@ -10,6 +10,7 @@ export default defineConfig({
         chat: resolve(__dirname, "chat.html"),
         owner: resolve(__dirname, "owner.html"),
         inventory: resolve(__dirname, "inventory.html"),
+        database: resolve(__dirname, "database.html"),
       },
     },
   },
