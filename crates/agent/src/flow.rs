@@ -9,6 +9,8 @@ use quotient_core::{
     catalog, enquiry,
     quote::{self, LineInput},
 };
+use std::time::Instant;
+
 use serde_json::{Value, json};
 
 use crate::{Agent, AgentError, Client, ParseError, Run, parse_enquiry, shop_tools};
@@ -96,11 +98,56 @@ pub async fn draft_quote(
     pool: &SqlitePool,
     enquiry_id: i64,
 ) -> Result<Outcome, FlowError> {
+    let started = Instant::now();
+    let mut t = Timing::default();
+    let result = draft_quote_timed(client, pool, enquiry_id, &mut t).await;
+    let outcome = match &result {
+        Ok(Outcome::Clarify { .. }) => "clarifying",
+        Ok(Outcome::Quoted { .. }) => "quoted",
+        Ok(Outcome::NoQuote { .. }) => "no_match",
+        Err(FlowError::UnknownEnquiry(_)) => return result,
+        Err(_) => "failed",
+    };
+    let details = json!({
+        "enquiry_id": enquiry_id,
+        "outcome": outcome,
+        "total_ms": started.elapsed().as_millis() as u64,
+        "parse_ms": t.parse_ms,
+        "agent_ms": t.model_ms + t.tool_ms,
+        "model_ms": t.model_ms,
+        "tool_ms": t.tool_ms,
+        "model_calls": t.model_calls,
+        "tool_calls": t.tool_calls,
+    });
+    // Timing is for metrics only: a failed write must not change the result or hide an error.
+    let _ = audit::record(pool, Actor::Agent, "enquiry.timing", &details).await;
+    result
+}
+
+/// Where the time of one `draft_quote` went (P1/T13), for the time-saved metric.
+#[derive(Debug, Default)]
+struct Timing {
+    parse_ms: u64,
+    model_calls: u32,
+    model_ms: u64,
+    tool_ms: u64,
+    tool_calls: usize,
+}
+
+async fn draft_quote_timed(
+    client: &Client,
+    pool: &SqlitePool,
+    enquiry_id: i64,
+    t: &mut Timing,
+) -> Result<Outcome, FlowError> {
     let enq = enquiry::get_enquiry(pool, enquiry_id)
         .await?
         .ok_or(FlowError::UnknownEnquiry(enquiry_id))?;
 
-    let parsed = match parse_enquiry(client, &enq.raw_text).await {
+    let parse_started = Instant::now();
+    let parsed = parse_enquiry(client, &enq.raw_text).await;
+    t.parse_ms = parse_started.elapsed().as_millis() as u64;
+    let parsed = match parsed {
         Ok(p) => p,
         Err(e) => {
             enquiry::update_enquiry(pool, enquiry_id, "failed", None).await?;
@@ -151,8 +198,15 @@ pub async fn draft_quote(
             run.tool_calls.extend(next.tool_calls);
             run.reply = next.reply;
             run.messages = next.messages;
+            run.model_calls += next.model_calls;
+            run.model_ms += next.model_ms;
+            run.tool_ms += next.tool_ms;
         }
     }
+    t.model_calls = run.model_calls;
+    t.model_ms = run.model_ms;
+    t.tool_ms = run.tool_ms;
+    t.tool_calls = run.tool_calls.len();
     for (name, args, result) in &run.tool_calls {
         let details = match result {
             Ok(out) => json!({ "enquiry_id": enquiry_id, "args": args, "result": out }),
@@ -539,6 +593,7 @@ mod tests {
                 ("agent", "tool.search_products"),
                 ("agent", "tool.create_quote"),
                 ("agent", "approval.requested"),
+                ("agent", "enquiry.timing"),
             ]
         );
         assert_eq!(log[3].details["enquiry_id"], id);
@@ -811,5 +866,49 @@ mod tests {
         assert_eq!(nudge["content"], NUDGE);
         let log = audit::list(&pool, 50).await.unwrap();
         assert!(log.iter().any(|e| e.action == "recovery.nudged"));
+    }
+
+    #[tokio::test]
+    async fn every_draft_records_one_timing_entry() {
+        let pool = seeded("timing").await;
+        let parsed = r#"{"items":[{"description":"LED bulb 9W","quantity":10,"unit":"pcs"}],"notes":null,"clarification":null}"#;
+        let (_, client) = mock_chat(vec![
+            answer(parsed),
+            call("a", "search_products", json!({ "query": "LED bulb 9W" })),
+            call(
+                "b",
+                "create_quote",
+                json!({ "enquiry_id": 5, "lines": [{ "product_id": 18, "qty": 10 }] }),
+            ),
+            answer("Quoted."),
+        ])
+        .await;
+        draft_quote(&client, &pool, 5).await.unwrap();
+        let vague = r#"{"items":[],"notes":null,"clarification":"Which size?"}"#;
+        let (_, client) = mock_chat(vec![answer(vague)]).await;
+        draft_quote(&client, &pool, 3).await.unwrap();
+        assert!(draft_quote(&client, &pool, 999).await.is_err());
+
+        let timings: Vec<_> = audit::list(&pool, 100)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.action == "enquiry.timing")
+            .map(|e| e.details)
+            .collect();
+        assert_eq!(timings.len(), 2, "no entry for an unknown enquiry");
+        let (clarify, quoted) = (&timings[0], &timings[1]);
+        assert_eq!(
+            (clarify["outcome"].clone(), clarify["model_calls"].clone()),
+            (json!("clarifying"), json!(0))
+        );
+        assert_eq!(quoted["outcome"], "quoted");
+        assert_eq!(
+            (quoted["model_calls"].clone(), quoted["tool_calls"].clone()),
+            (json!(3), json!(2))
+        );
+        let total = quoted["total_ms"].as_u64().unwrap();
+        let parts = quoted["parse_ms"].as_u64().unwrap() + quoted["agent_ms"].as_u64().unwrap();
+        assert!(total >= parts, "total {total} < parse + agent {parts}");
     }
 }
