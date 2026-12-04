@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Styles load from the HTML, so a page stays readable even if a script fails. -->
+    <link rel="stylesheet" href="/src/theme.css" />
+    <link rel="stylesheet" href="/src/shell.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Quotient" />
+    <title>Orders · Quotient</title>
+    <style>
+      .summary { margin: var(--space-3) 0; }
+      .order { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-2); }
+      .order .top { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); }
+      .order .who { font-weight: 700; }
+      .order .amount { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+      .order .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); align-items: center; }
+      .order .actions a { font-size: 14px; }
+      .order .pay { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; margin-top: var(--space-2); }
+      .order .pay input { width: 180px; }
+      .empty { color: var(--muted); }
+      #flash { min-height: 1.5em; }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Pages"><a href="/dashboard.html">Dashboard</a><a href="/approvals.html">Approvals</a><a href="/orders.html" aria-current="page">Orders</a><a href="/catalog.html">Catalog</a><a href="/">Settings</a></nav>
+    <h1>Orders</h1>
+    <p class="meta">An order opens when you approve a quote. Mark it paid when the money arrives.</p>
+    <p id="flash" role="status"></p>
+
+    <div class="tabs" role="tablist" aria-label="Payment">
+      <button type="button" role="tab" data-payment="" aria-selected="true">All</button>
+      <button type="button" role="tab" data-payment="unpaid" aria-selected="false">Unpaid</button>
+      <button type="button" role="tab" data-payment="paid" aria-selected="false">Paid</button>
+    </div>
+    <p id="summary" class="summary meta" role="status"></p>
+    <div id="list"></div>
+
+    <script type="module" src="/src/orders.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,150 @@
+// Orders (P2/T21, docs/ui.md): All / Unpaid / Paid, with mark paid (optional UPI
+// reference), send reminder now, copy the UPI payment link, the QR and the quote PDF.
+
+import "./theme.css";
+import "./theme";
+import "./shell";
+import { ago, api, el, rupees, say } from "./ui";
+
+type Order = {
+  id: number;
+  quote_id: number;
+  enquiry_id: number;
+  customer_name: string;
+  total_paise: number;
+  status: string;
+  payment_status: string;
+  paid_at: string | null;
+  created_at: string;
+  reminders_sent: number;
+};
+
+const flash = document.querySelector<HTMLParagraphElement>("#flash")!;
+const listEl = document.querySelector<HTMLDivElement>("#list")!;
+const summaryEl = document.querySelector<HTMLParagraphElement>("#summary")!;
+const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"][data-payment]')];
+let payment = new URLSearchParams(location.search).get("payment") ?? "";
+/// While the owner types a UPI reference, refreshing must not wipe it.
+let busy = false;
+
+const ok = (t: string) => say(flash, t, "ok");
+const fail = (t: string) => say(flash, t, "error");
+
+function link(href: string, text: string) {
+  const a = el("a", undefined, text);
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener";
+  return a;
+}
+
+function card(o: Order): HTMLElement {
+  const box = el("article", "order");
+  box.setAttribute("aria-label", `Order ${o.id}, ${o.customer_name}`);
+  const top = el("div", "top");
+  const left = el("div");
+  const meta = [`Order #${o.id}`, `Enquiry #${o.enquiry_id}`, `opened ${ago(o.created_at)}`];
+  if (o.reminders_sent) meta.push(`${o.reminders_sent} reminder${o.reminders_sent === 1 ? "" : "s"} sent`);
+  left.append(el("div", "who", o.customer_name), el("div", "meta", meta.join(" · ")));
+  const right = el("div", "amount");
+  const paid = o.payment_status === "paid";
+  const state = o.status === "cancelled" ? el("span", "badge", "Cancelled") : paid ? el("span", "badge", "Paid") : el("span", "badge strong", "Unpaid");
+  right.append(el("div", undefined, rupees(o.total_paise)), state);
+  if (paid && o.paid_at) right.append(el("div", "meta", ago(o.paid_at)));
+  top.append(left, right);
+  box.append(top);
+
+  const actions = el("div", "actions");
+  actions.append(link(`/api/quotes/${o.quote_id}/pdf`, `Quote #${o.quote_id} PDF`));
+  if (!paid && o.status !== "cancelled") {
+    actions.append(link(`/api/orders/${o.id}/payment-qr.svg`, "UPI QR"));
+    const copy = el("button", undefined, "Copy UPI link");
+    copy.type = "button";
+    copy.addEventListener("click", async () => {
+      try {
+        const l = await api<{ upi_url: string }>(`/api/orders/${o.id}/payment-link`);
+        await navigator.clipboard.writeText(l.upi_url);
+        ok(`UPI link for order #${o.id} copied.`);
+      } catch (e) {
+        fail(`No payment link: ${(e as Error).message}`);
+      }
+    });
+    const remind = el("button", undefined, "Send reminder");
+    remind.type = "button";
+    remind.addEventListener("click", async () => {
+      remind.disabled = true;
+      try {
+        await api(`/api/orders/${o.id}/remind`, { method: "POST" });
+        ok(`Reminder sent to ${o.customer_name}.`);
+      } catch (e) {
+        fail(`Reminder not sent: ${(e as Error).message}`);
+      }
+      await load();
+    });
+    const markPaid = el("button", "primary", "Mark paid");
+    markPaid.type = "button";
+    markPaid.addEventListener("click", () => {
+      busy = true;
+      const form = el("div", "pay");
+      const ref = el("input");
+      ref.placeholder = "UPI reference (optional)";
+      ref.setAttribute("aria-label", `UPI reference for order ${o.id}`);
+      const confirm = el("button", "primary", "Confirm paid");
+      confirm.type = "button";
+      const cancel = el("button", undefined, "Cancel");
+      cancel.type = "button";
+      form.append(ref, confirm, cancel);
+      actions.replaceWith(form);
+      ref.focus();
+      cancel.addEventListener("click", () => {
+        busy = false;
+        load();
+      });
+      confirm.addEventListener("click", async () => {
+        confirm.disabled = true;
+        try {
+          const body = ref.value.trim() ? { reference: ref.value.trim() } : {};
+          await api(`/api/orders/${o.id}/paid`, { method: "POST", body: JSON.stringify(body) });
+          ok(`Order #${o.id} marked paid. Reminders stopped.`);
+        } catch (e) {
+          fail(`Order #${o.id}: ${(e as Error).message}`);
+        }
+        busy = false;
+        await load();
+      });
+    });
+    actions.append(copy, remind, markPaid);
+  }
+  box.append(actions);
+  return box;
+}
+
+async function load() {
+  if (busy) return;
+  const p = new URLSearchParams({ limit: "200" });
+  if (payment) p.set("payment", payment);
+  try {
+    const [shown, all] = await Promise.all([api<Order[]>(`/api/orders?${p}`), api<Order[]>("/api/orders?limit=500")]);
+    listEl.replaceChildren(...(shown.length ? shown.map(card) : [el("p", "empty", "No orders here.")]));
+    const unpaid = all.filter((o) => o.payment_status === "unpaid" && o.status !== "cancelled");
+    const due = unpaid.reduce((sum, o) => sum + o.total_paise, 0);
+    summaryEl.textContent = `${unpaid.length} unpaid · ${rupees(due)} to collect · ${all.length - unpaid.length} paid or closed`;
+    const unpaidTab = tabs.find((t) => t.dataset.payment === "unpaid");
+    if (unpaidTab) unpaidTab.textContent = `Unpaid (${unpaid.length})`;
+  } catch (e) {
+    fail(`Cannot load orders: ${(e as Error).message}`);
+  }
+}
+
+function select(next: string) {
+  payment = next;
+  for (const t of tabs) t.setAttribute("aria-selected", String(t.dataset.payment === next));
+  history.replaceState(null, "", next ? `?payment=${next}` : location.pathname);
+  load();
+}
+
+for (const t of tabs) t.addEventListener("click", () => select(t.dataset.payment ?? ""));
+select(payment);
+setInterval(() => {
+  if (!document.hidden) load();
+}, 15_000);
