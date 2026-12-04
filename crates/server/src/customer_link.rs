@@ -11,6 +11,7 @@
 //! POST /api/c/{token}/messages      {"message": "..."} -> ChatReply
 //! GET  /api/c/{token}/quotes/{id}/pdf                  own quotes only
 //! GET  /api/c/{token}/orders/{id}/payment-qr.svg       own orders only
+//! GET  /api/c/{token}/orders/{id}/invoice.pdf          own paid orders only
 //! GET  /api/c/{token}/manifest.webmanifest             installable app for this chat
 //! GET  /api/c/{token}/quotes/{id}                      quote card data, once sent
 //!
@@ -30,7 +31,7 @@ use quotient_core::{
     SqlitePool,
     chat::{self, ChatMessage},
     customer::{self, Customer},
-    order, payment, pdf, quote, settings,
+    invoice, order, payment, pdf, quote, settings,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -52,6 +53,7 @@ pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
         .route("/api/c/{token}/messages", post(send))
         .route("/api/c/{token}/quotes/{id}/pdf", get(quote_pdf))
         .route("/api/c/{token}/orders/{id}/payment-qr.svg", get(payment_qr))
+        .route("/api/c/{token}/orders/{id}/invoice.pdf", get(invoice_pdf))
         .route("/api/c/{token}/manifest.webmanifest", get(manifest))
         .route("/api/c/{token}/quotes/{id}", get(customer_quote))
         .route("/api/quotes/{id}", get(owner_quote))
@@ -162,6 +164,28 @@ async fn quote_pdf(
     let shop = settings::shop(&s.db).await?;
     let bytes = pdf::quote_pdf(&s.db, id, &shop).await?.ok_or_else(not_found)?;
     let disposition = format!("inline; filename=\"quote-{id}.pdf\"");
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/pdf".to_string()),
+            (header::CONTENT_DISPOSITION, disposition),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+/// The customer's own tax invoice; anyone else's order is a 404, an unpaid one a 409.
+async fn invoice_pdf(
+    State(s): State<LinkState>,
+    Path((token, id)): Path<(String, i64)>,
+) -> Result<Response, ApiError> {
+    let c = customer_for(&s.db, &token).await?;
+    if customer::of_order(&s.db, id).await? != Some(c.id) {
+        return Err(not_found());
+    }
+    let shop = settings::shop(&s.db).await?;
+    let bytes = invoice::invoice_pdf(&s.db, id, &shop).await?;
+    let disposition = format!("inline; filename=\"invoice-{id}.pdf\"");
     Ok((
         [
             (header::CONTENT_TYPE, "application/pdf".to_string()),
@@ -351,6 +375,20 @@ mod tests {
 
         let (s, _) = call(&app, "GET", &format!("/api/c/{token}/quotes/{}/pdf", other.id), None).await;
         assert_eq!(s, StatusCode::NOT_FOUND, "another customer's quote");
+
+        // Tax invoice: own paid order only.
+        let own_order = order::create_order(&db, own.id).await.unwrap().id;
+        let other_order = order::create_order(&db, other.id).await.unwrap().id;
+        let invoice = format!("/api/c/{token}/orders/{own_order}/invoice.pdf");
+        let (s, _) = call(&app, "GET", &invoice, None).await;
+        assert_eq!(s, StatusCode::CONFLICT, "not paid yet");
+        payment::mark_paid(&db, own_order, None).await.unwrap();
+        payment::mark_paid(&db, other_order, None).await.unwrap();
+        let (s, b) = call(&app, "GET", &invoice, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(String::from_utf8_lossy(&b).contains("TAX INVOICE"));
+        let (s, _) = call(&app, "GET", &format!("/api/c/{token}/orders/{other_order}/invoice.pdf"), None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "another customer's invoice");
 
         let (s, _) = call(&app, "GET", &format!("/api/c/{}", "0".repeat(48)), None).await;
         assert_eq!(s, StatusCode::NOT_FOUND);

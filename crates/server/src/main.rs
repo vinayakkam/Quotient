@@ -14,7 +14,7 @@ use quotient_core::{
     search,
     metrics::{self, Metrics},
     payment::{self, Payee, PaymentError, PaymentLink},
-    followup, pdf, settings,
+    followup, invoice, pdf, settings,
     order::{self, Order, OrderError, OrderSummary},
 };
 use serde_json::json;
@@ -101,6 +101,7 @@ fn app(db: SqlitePool) -> Router {
         .route("/api/audit", get(audit_log))
         .route("/api/audit/actions", get(audit_actions))
         .route("/api/quotes/{id}/pdf", get(quote_pdf))
+        .route("/api/orders/{id}/invoice.pdf", get(invoice_pdf))
         .route("/api/orders", get(list_orders))
         .route("/api/orders/{id}/paid", post(mark_paid))
         .route("/api/orders/{id}/remind", post(remind_order))
@@ -342,7 +343,12 @@ async fn mark_paid(
     body: Result<Json<PaidBody>, JsonRejection>,
 ) -> Result<Json<Order>, ApiError> {
     let Json(body) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
-    Ok(Json(payment::mark_paid(&db, id, body.reference.as_deref()).await?))
+    let order = payment::mark_paid(&db, id, body.reference.as_deref()).await?;
+    // The payment stands even if the thank-you message cannot be stored.
+    if let Err(e) = payment::send_receipt(&db, id).await {
+        tracing::error!("order {id} paid, but the receipt was not sent: {e}");
+    }
+    Ok(Json(order))
 }
 
 /// Demo metrics. Manual minutes per enquiry from `METRICS_BASELINE_MINUTES` (default 12).
@@ -439,6 +445,28 @@ async fn quote_pdf(State(db): State<SqlitePool>, Path(id): Path<i64>) -> Result<
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("quote {id} not found")))?;
     let disposition = format!("inline; filename=\"quote-{id}.pdf\"");
+    Ok((
+        [(header::CONTENT_TYPE, "application/pdf".to_string()), (header::CONTENT_DISPOSITION, disposition)],
+        pdf,
+    )
+        .into_response())
+}
+
+impl From<invoice::InvoiceError> for ApiError {
+    fn from(e: invoice::InvoiceError) -> Self {
+        match e {
+            invoice::InvoiceError::NotFound(_) => ApiError(StatusCode::NOT_FOUND, e.to_string()),
+            invoice::InvoiceError::NotPaid(_) => ApiError(StatusCode::CONFLICT, e.to_string()),
+            invoice::InvoiceError::Db(db) => db.into(),
+        }
+    }
+}
+
+/// The GST tax invoice of a paid order as `application/pdf`; 409 while unpaid.
+async fn invoice_pdf(State(db): State<SqlitePool>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let shop = settings::shop(&db).await?;
+    let pdf = invoice::invoice_pdf(&db, id, &shop).await?;
+    let disposition = format!("inline; filename=\"invoice-{id}.pdf\"");
     Ok((
         [(header::CONTENT_TYPE, "application/pdf".to_string()), (header::CONTENT_DISPOSITION, disposition)],
         pdf,
@@ -605,10 +633,26 @@ mod tests {
         assert_eq!(res.headers()[header::CONTENT_TYPE], "image/svg+xml");
         let (s, _) = call(&pay, "GET", "/api/orders/999/payment-link", None).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
+        // No tax invoice before payment.
+        let invoice = format!("/api/orders/{order_id}/invoice.pdf");
+        let (s, _) = call(&app, "GET", &invoice, None).await;
+        assert_eq!(s, StatusCode::CONFLICT);
         // Owner marks it paid: confirmed once, then 409; no new link after that.
         let paid = format!("/api/orders/{order_id}/paid");
         let (s, body) = call(&app, "POST", &paid, Some(json!({"reference": "412345678901"}))).await;
         assert_eq!((s, body["status"].clone(), body["payment_status"].clone()), (StatusCode::OK, json!("confirmed"), json!("paid")));
+        // Now the invoice exists, and the customer was thanked with it attached.
+        let res = app.clone().oneshot(Request::get(&invoice).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!((res.status(), res.headers()[header::CONTENT_TYPE].to_str().unwrap()), (StatusCode::OK, "application/pdf"));
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("TAX INVOICE"));
+        let (s, _) = call(&app, "GET", "/api/orders/999/invoice.pdf", None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let customer = quotient_core::customer::of_order(&db, order_id).await.unwrap().unwrap();
+        let thread = quotient_core::chat::list_messages(&db, customer).await.unwrap();
+        let last = thread.last().unwrap();
+        assert_eq!(last.pdf_url.as_deref(), Some(invoice.as_str()));
+        assert!(last.text.starts_with("Payment of Rs "));
         let (s, _) = call(&app, "POST", &paid, Some(json!({}))).await;
         assert_eq!(s, StatusCode::CONFLICT);
         let (s, _) = call(&pay, "GET", &format!("/api/orders/{order_id}/payment-link"), None).await;
@@ -670,7 +714,7 @@ mod tests {
         let (s, log) = call(&app, "GET", "/api/audit?limit=2", None).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(log.as_array().unwrap().len(), 2);
-        assert_eq!(log[0]["actor"], json!("owner"));
+        assert_eq!((log[0]["action"].clone(), log[1]["action"].clone()), (json!("invoice.sent"), json!("order.paid")));
         let (s, log) = call(&app, "GET", "/api/audit?actor=owner&action=approval", None).await;
         assert_eq!(s, StatusCode::OK);
         let log = log.as_array().unwrap();
