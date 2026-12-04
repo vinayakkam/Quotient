@@ -3,19 +3,21 @@
 // caches /api (prices, stock and approvals must be live), so the copy lives here, is
 // shown only when the network fails, and is always marked stale with its time.
 //
-// Only a network failure falls back to the copy. A server answer, including "sign in
-// first", never does: the copy must not stand in for access the server refused.
+// Only a network failure, or the server unreachable behind the proxy, falls back to the
+// copy. A server answer, including "sign in first", never does: the copy must not stand
+// in for access the server refused.
 
 import { OFFLINE_MAX_AGE_MS as MAX_AGE_MS, OFFLINE_PREFIX as PREFIX, purgeStale } from "./offline-store";
-import { api, el } from "./ui";
+import { api, ApiError, el } from "./ui";
 
 export { clearOffline } from "./offline-store";
 
 export type Loaded<T> = { data: T; savedAt: Date | null };
 
+/// No connection (fetch rejects with a TypeError), or the shop's server cannot be
+/// reached behind Vercel's proxy (502, 503, 504). Any other answer came from the server.
 function isNetworkError(e: unknown): boolean {
-  // fetch() rejects with a TypeError when there is no connection; api() turns a server
-  // reply into a plain Error with the server's message.
+  if (e instanceof ApiError) return [502, 503, 504].includes(e.status);
   return e instanceof TypeError || !navigator.onLine;
 }
 

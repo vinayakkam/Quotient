@@ -4,6 +4,7 @@
 import "./theme.css";
 import "./theme";
 import { toJpeg } from "./image";
+import { clearOffline } from "./offline-store";
 
 const msg = document.querySelector<HTMLParagraphElement>("#msg")!;
 const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
@@ -26,9 +27,21 @@ tabs.forEach((t) => t.addEventListener("click", () => select(t)));
 if (location.hash === "#signup") select(tabs[1]);
 
 /// Only same-site paths, so a crafted ?next= cannot send the owner to another site.
+/// Browsers read "/\\evil.com" like "//evil.com", so the path is resolved and its origin
+/// checked instead of trusting its first characters.
+export function safeNext(n: string, origin = location.origin): string {
+  const fallback = "/dashboard.html";
+  if (!n.startsWith("/") || n.includes("\\")) return fallback;
+  try {
+    const u = new URL(n, origin);
+    return u.origin === origin ? `${u.pathname}${u.search}${u.hash}` : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function next(): string {
-  const n = new URLSearchParams(location.search).get("next") ?? "";
-  return n.startsWith("/") && !n.startsWith("//") ? n : "/owner.html";
+  return safeNext(new URLSearchParams(location.search).get("next") ?? "");
 }
 
 const logoInput = document.querySelector<HTMLInputElement>("#logo")!;
@@ -81,6 +94,8 @@ async function post(path: string, body: unknown, button: HTMLButtonElement, afte
         return;
       }
     }
+    // A new sign-in may be a different shop: drop the last one's offline copies.
+    clearOffline();
     location.href = next();
   } catch (err) {
     say((err as Error).message);
