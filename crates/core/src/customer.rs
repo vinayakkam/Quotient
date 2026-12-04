@@ -58,6 +58,20 @@ pub async fn new_link(pool: &SqlitePool, id: i64) -> Result<Option<String>, DbEr
     Ok(row.map(|(t,)| t))
 }
 
+/// The customer's current chat link token, making one only if none exists (so a link the
+/// owner already shared keeps working).
+pub async fn link_or_new(pool: &SqlitePool, id: i64) -> Result<Option<String>, DbError> {
+    let row: Option<(Option<String>,)> = crate::db::query_as("SELECT link_token FROM customers WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    match row {
+        None => Ok(None),
+        Some((Some(t),)) => Ok(Some(t)),
+        Some((None,)) => new_link(pool, id).await,
+    }
+}
+
 /// Turn the customer's chat link off. Returns false if there is no such customer.
 pub async fn revoke_link(pool: &SqlitePool, id: i64) -> Result<bool, DbError> {
     let done = crate::db::query("UPDATE customers SET link_token = NULL WHERE id = ?")
