@@ -12,6 +12,9 @@ async fn main() {
     let db = quotient_core::connect(&db_url)
         .await
         .unwrap_or_else(|e| panic!("cannot open database {db_url}: {e}"));
+    if quotient_core::seed(&db).await.expect("seeding failed") {
+        tracing::info!("seeded empty database with demo data");
+    }
 
     let app = Router::new()
         .route("/api/health", get(|| async { "ok" }))
