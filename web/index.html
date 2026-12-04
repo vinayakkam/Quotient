@@ -3,74 +3,99 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Quotient</title>
+    <title>Quotient settings</title>
     <style>
-      body { max-width: 640px; }
+      body { max-width: 720px; }
+      .card h2 { margin: 0; font-size: 18px; }
+      .card > p { margin: 4px 0 0; }
+      .section-status { font-size: 14px; color: var(--muted); }
+      .section-status b { color: var(--text); }
       label { display: block; margin-top: 16px; font-weight: 600; }
       input { width: 100%; margin-top: 4px; }
       .source { font-weight: 400; color: var(--muted); font-size: 14px; }
-      .row { display: flex; gap: 8px; margin-top: 20px; flex-wrap: wrap; }
-      #message { margin-top: 16px; min-height: 1.5em; }
+      .hint { font-size: 14px; color: var(--muted); margin: 4px 0 0; }
+      .row { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; align-items: center; }
+      .row input { flex: 1; min-width: 180px; width: auto; margin: 0; }
+      .save-bar { position: sticky; bottom: 0; background: var(--bg); padding: 12px 0; border-top: 1px solid var(--border); }
+      #message, #wa-message { min-height: 1.5em; margin: 8px 0 0; }
+      code { word-break: break-all; }
     </style>
   </head>
   <body>
     <nav aria-label="Pages"><a href="/" aria-current="page">Settings</a><a href="/chat.html">Customer chat</a><a href="/owner.html">Owner</a><a href="/inventory.html">Inventory</a><a href="/database.html">Database</a></nav>
-    <h1>Quotient</h1>
-    <p>API status: <span id="status">checking...</span></p>
+    <h1>Settings</h1>
+    <p class="meta">API <span id="status">checking...</span> · Saved values override <code>.env</code> and apply at once. Only the computer running the server can change them.</p>
 
-    <h2>Settings</h2>
-    <p>Saved here, these override <code>.env</code> and apply immediately. Only this computer can change them.</p>
     <form id="settings">
-      <label for="groq_api_key">Groq API key <span class="source" data-source="groq_api_key"></span></label>
-      <input id="groq_api_key" name="groq_api_key" type="password" autocomplete="off" placeholder="gsk_..." />
+      <section class="card" aria-labelledby="h-shop">
+        <h2 id="h-shop">Shop and GST</h2>
+        <p class="section-status" data-status="shop">checking...</p>
 
-      <label for="groq_model">Groq model <span class="source" data-source="groq_model"></span></label>
-      <input id="groq_model" name="groq_model" type="text" placeholder="openai/gpt-oss-120b" />
+        <label for="shop_name">Shop name <span class="source" data-source="shop_name"></span></label>
+        <input id="shop_name" name="shop_name" type="text" />
 
-      <label for="shop_upi_id">Shop UPI ID <span class="source" data-source="shop_upi_id"></span></label>
-      <input id="shop_upi_id" name="shop_upi_id" type="text" placeholder="yourshop@okaxis" />
+        <label for="shop_address">Address <span class="source" data-source="shop_address"></span></label>
+        <input id="shop_address" name="shop_address" type="text" placeholder="Shop 4, MG Road, Pune 411001" />
 
-      <label for="shop_name">Shop name <span class="source" data-source="shop_name"></span></label>
-      <input id="shop_name" name="shop_name" type="text" />
+        <label for="shop_gstin">GSTIN (optional) <span class="source" data-source="shop_gstin"></span></label>
+        <input id="shop_gstin" name="shop_gstin" type="text" maxlength="15" autocapitalize="characters" placeholder="27AAPFU0939F1ZV" />
+        <p class="hint">Printed on every quote. Leave empty if the shop is not GST registered.</p>
+      </section>
 
-      <label for="shop_address">Shop address <span class="source" data-source="shop_address"></span></label>
-      <input id="shop_address" name="shop_address" type="text" placeholder="Shop 4, MG Road, Pune 411001" />
+      <section class="card" aria-labelledby="h-ai">
+        <h2 id="h-ai">AI model</h2>
+        <p class="section-status" data-status="ai">checking...</p>
 
-      <label for="shop_gstin">Shop GSTIN (optional) <span class="source" data-source="shop_gstin"></span></label>
-      <input id="shop_gstin" name="shop_gstin" type="text" maxlength="15" autocapitalize="characters" placeholder="27AAPFU0939F1ZV" />
+        <label for="groq_api_key">Groq API key <span class="source" data-source="groq_api_key"></span></label>
+        <input id="groq_api_key" name="groq_api_key" type="password" autocomplete="off" placeholder="gsk_..." />
+        <p class="hint">Free key at console.groq.com. Only the last 4 characters are ever shown again.</p>
 
-      <h3>WhatsApp (Twilio, optional)</h3>
-      <p>Step-by-step guide: <code>docs/whatsapp.md</code>. Messages are only accepted with a valid Twilio signature.</p>
-      <p id="wa-status" role="status">WhatsApp: checking...</p>
-      <label for="twilio_account_sid">Account SID <span class="source" data-source="twilio_account_sid"></span></label>
-      <input id="twilio_account_sid" name="twilio_account_sid" type="text" placeholder="AC..." />
+        <label for="groq_model">Model <span class="source" data-source="groq_model"></span></label>
+        <input id="groq_model" name="groq_model" type="text" placeholder="openai/gpt-oss-120b" />
 
-      <label for="twilio_auth_token">Auth token <span class="source" data-source="twilio_auth_token"></span></label>
-      <input id="twilio_auth_token" name="twilio_auth_token" type="password" autocomplete="off" />
+        <div class="row"><button type="button" id="clear-key">Remove saved API key</button></div>
+      </section>
 
-      <label for="twilio_whatsapp_from">WhatsApp sender <span class="source" data-source="twilio_whatsapp_from"></span></label>
-      <input id="twilio_whatsapp_from" name="twilio_whatsapp_from" type="text" placeholder="whatsapp:+14155238886" />
+      <section class="card" aria-labelledby="h-pay">
+        <h2 id="h-pay">Payments</h2>
+        <p class="section-status" data-status="pay">checking...</p>
 
-      <label for="public_base_url">Public URL of this server <span class="source" data-source="public_base_url"></span></label>
-      <input id="public_base_url" name="public_base_url" type="url" placeholder="https://your-tunnel.ngrok.app" />
+        <label for="shop_upi_id">UPI ID <span class="source" data-source="shop_upi_id"></span></label>
+        <input id="shop_upi_id" name="shop_upi_id" type="text" placeholder="yourshop@okaxis" />
+        <p class="hint">Approved quotes get a UPI pay link and QR code for this ID.</p>
+      </section>
 
-      <div class="row">
-        <button type="submit">Save</button>
-        <button type="button" id="clear-key">Remove saved API key</button>
+      <section class="card" aria-labelledby="h-wa">
+        <h2 id="h-wa">WhatsApp (Twilio, optional)</h2>
+        <p class="section-status" id="wa-status" data-status="wa" role="status">checking...</p>
+        <p class="hint">Step-by-step guide: <code>docs/whatsapp.md</code>. Messages are only accepted with a valid Twilio signature.</p>
+
+        <label for="twilio_account_sid">Account SID <span class="source" data-source="twilio_account_sid"></span></label>
+        <input id="twilio_account_sid" name="twilio_account_sid" type="text" placeholder="AC..." />
+
+        <label for="twilio_auth_token">Auth token <span class="source" data-source="twilio_auth_token"></span></label>
+        <input id="twilio_auth_token" name="twilio_auth_token" type="password" autocomplete="off" />
+
+        <label for="twilio_whatsapp_from">WhatsApp sender <span class="source" data-source="twilio_whatsapp_from"></span></label>
+        <input id="twilio_whatsapp_from" name="twilio_whatsapp_from" type="text" placeholder="whatsapp:+14155238886" />
+
+        <label for="public_base_url">Public URL of this server <span class="source" data-source="public_base_url"></span></label>
+        <input id="public_base_url" name="public_base_url" type="url" placeholder="https://your-tunnel.ngrok.app" />
+
+        <div class="row"><button type="button" id="wa-check">Check connection</button></div>
+        <label for="wa-to">Send a test message to</label>
+        <div class="row">
+          <input id="wa-to" type="tel" placeholder="+919820011001" />
+          <button type="button" id="wa-test">Send test</button>
+        </div>
+        <p id="wa-message" role="status"></p>
+      </section>
+
+      <div class="save-bar">
+        <button type="submit" class="primary">Save settings</button>
+        <p id="message" role="status"></p>
       </div>
     </form>
-    <p id="message" role="status"></p>
-
-    <h3>Check WhatsApp</h3>
-    <div class="row">
-      <button type="button" id="wa-check">Check connection</button>
-    </div>
-    <label for="wa-to">Send a test message to</label>
-    <input id="wa-to" type="tel" placeholder="+919820011001" />
-    <div class="row">
-      <button type="button" id="wa-test">Send test</button>
-    </div>
-    <p id="wa-message" role="status"></p>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

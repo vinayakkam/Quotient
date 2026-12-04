@@ -27,7 +27,36 @@ function show(text: string, kind: "ok" | "error") {
   message.className = kind;
 }
 
+function sectionStatus(name: string, text: string, ready: boolean) {
+  const el = document.querySelector<HTMLElement>(`[data-status="${name}"]`);
+  if (!el) return;
+  el.replaceChildren();
+  const b = document.createElement("b");
+  b.textContent = ready ? "Ready. " : "Not set up. ";
+  el.append(b, text);
+}
+
+function renderStatus(s: Settings) {
+  const v = (k: string) => s[k]?.value ?? null;
+  sectionStatus(
+    "shop",
+    `${v("shop_name") ?? "No name"}. ${v("shop_gstin") ? `GSTIN ${v("shop_gstin")} on quotes.` : "No GSTIN on quotes."}`,
+    s.shop_name?.source !== "default",
+  );
+  sectionStatus(
+    "ai",
+    v(KEY) ? `Model ${v("groq_model")}.` : "Add a Groq API key; the assistant cannot answer without it.",
+    Boolean(v(KEY)),
+  );
+  sectionStatus(
+    "pay",
+    v("shop_upi_id") ? `Payment links go to ${v("shop_upi_id")}.` : "Add a UPI ID to send payment links with quotes.",
+    Boolean(v("shop_upi_id")),
+  );
+}
+
 function render(s: Settings) {
+  renderStatus(s);
   for (const [name, field] of Object.entries(s)) {
     const label = form.querySelector<HTMLSpanElement>(`[data-source="${name}"]`);
     if (label) label.textContent = field.source ? `(from ${field.source})` : "(not set)";
@@ -103,10 +132,13 @@ function waShow(text: string, kind: "ok" | "error") {
 async function loadWhatsApp(check = false) {
   const res = await fetch(`/api/whatsapp/status${check ? "?check=true" : ""}`);
   const st = (await res.json()) as WaStatus;
-  const parts = [st.configured ? "WhatsApp: configured." : `WhatsApp: missing ${st.missing.join(", ")}.`];
+  const parts = [st.configured ? "Configured." : `Missing: ${st.missing.join(", ").replaceAll("_", " ")}.`];
   if (st.webhook_url) parts.push(`Webhook URL for Twilio: ${st.webhook_url}`);
   if (!st.public_url_is_https) parts.push("The public URL must start with https://.");
-  waStatus.textContent = parts.join(" ");
+  waStatus.replaceChildren();
+  const b = document.createElement("b");
+  b.textContent = st.configured ? "Ready. " : "Not set up. ";
+  waStatus.append(b, parts.join(" "));
   if (st.account) {
     waShow(st.account.ok ? `Twilio account OK: ${st.account.name}` : `Twilio check failed: ${st.account.error}`,
       st.account.ok ? "ok" : "error");
