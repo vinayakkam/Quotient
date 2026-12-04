@@ -45,10 +45,7 @@ async fn main() {
             None
         }
     };
-    let payee = std::env::var("SHOP_UPI_ID").ok().map(|vpa| Payee {
-        vpa,
-        name: std::env::var("SHOP_NAME").unwrap_or_else(|_| "Quotient Demo Store".into()),
-    });
+    let payee = payee_from_env();
     if payee.is_none() {
         tracing::warn!("payment links disabled: SHOP_UPI_ID not set");
     }
@@ -57,6 +54,14 @@ async fn main() {
         .merge(payment_router(db.clone(), payee))
         .merge(chat::router(db, llm));
     axum::serve(listener, app).await.expect("server error");
+}
+
+/// The shop's UPI payee from `SHOP_UPI_ID` and `SHOP_NAME`, if configured.
+fn payee_from_env() -> Option<Payee> {
+    std::env::var("SHOP_UPI_ID").ok().map(|vpa| Payee {
+        vpa,
+        name: std::env::var("SHOP_NAME").unwrap_or_else(|_| "Quotient Demo Store".into()),
+    })
 }
 
 fn app(db: SqlitePool) -> Router {
@@ -220,7 +225,16 @@ async fn decide(
 ) -> Result<Json<Approval>, ApiError> {
     // Bad body gets the same JSON error shape as every other failure.
     let Json(decision) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
-    Ok(Json(approval::decide(&db, id, decision).await?))
+    let decided = approval::decide(&db, id, decision).await?;
+    // Carry the decision through: approve sends the quote to the customer, edit re-plans it,
+    // reject closes the enquiry. The decision is already saved, so a failure here is
+    // logged, not returned; `quotient-cli --resume` can retry it.
+    if decided.action_type == "send_quote"
+        && let Err(e) = quotient_agent::on_decision(&db, id, payee_from_env().as_ref()).await
+    {
+        tracing::warn!("approval {id}: follow-up after decision failed: {e}");
+    }
+    Ok(Json(decided))
 }
 
 #[cfg(test)]

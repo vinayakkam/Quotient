@@ -4,13 +4,15 @@
 use quotient_core::{
     SqlitePool,
     audit::{self, Actor},
-    chat::{self, ChatMessage, Direction},
-    customer, enquiry,
+    chat::{self, Attachments, ChatMessage, Direction},
+    customer, enquiry, order,
+    payment::{self, Payee},
+    quote,
 };
 use serde::Serialize;
 use serde_json::json;
 
-use crate::{Client, FlowError, Outcome, draft_quote};
+use crate::{Client, FlowError, Outcome, Resumed, draft_quote, resume};
 
 pub const ACK_TEXT: &str =
     "Thank you! We are preparing your quotation and will send it here shortly.";
@@ -41,6 +43,8 @@ pub enum ChannelError {
     UnknownCustomer(i64),
     #[error("message is empty")]
     EmptyMessage,
+    #[error("quote {0} was already sent")]
+    AlreadySent(i64),
     #[error(transparent)]
     Flow(#[from] FlowError),
     #[error("database error: {0}")]
@@ -93,6 +97,78 @@ pub async fn handle_message(
         reply: Some(reply),
         state,
     })
+}
+
+/// Continue after the owner decided on a quote approval: approve sends the quote to the
+/// customer's chat, edit re-plans it into a new approval, reject closes the enquiry.
+/// Returns what `resume` did and, for an approval, the message that was sent.
+pub async fn on_decision(
+    pool: &SqlitePool,
+    approval_id: i64,
+    payee: Option<&Payee>,
+) -> Result<(Resumed, Option<ChatMessage>), ChannelError> {
+    let resumed = resume(pool, approval_id).await?;
+    let sent = match &resumed {
+        Resumed::Send {
+            enquiry_id,
+            quote_id,
+            customer_message,
+        } => Some(deliver_quote(pool, *enquiry_id, *quote_id, customer_message, payee).await?),
+        _ => None,
+    };
+    Ok((resumed, sent))
+}
+
+/// `send_message`: post an approved quote to the customer's chat with the quote PDF and,
+/// when the shop's UPI id is configured, a UPI payment link and QR for its order.
+/// A payment-link failure is logged and the quote still goes out without it.
+pub async fn deliver_quote(
+    pool: &SqlitePool,
+    enquiry_id: i64,
+    quote_id: i64,
+    text: &str,
+    payee: Option<&Payee>,
+) -> Result<ChatMessage, ChannelError> {
+    if quote::quote_status(pool, quote_id).await?.as_deref() == Some("sent") {
+        return Err(ChannelError::AlreadySent(quote_id));
+    }
+    let enq = enquiry::get_enquiry(pool, enquiry_id)
+        .await?
+        .ok_or(FlowError::UnknownEnquiry(enquiry_id))?;
+
+    let mut files = Attachments {
+        pdf_url: Some(format!("/api/quotes/{quote_id}/pdf")),
+        ..Default::default()
+    };
+    let mut payment_error = None;
+    if let (Some(payee), Some(order)) = (payee, order::order_for_quote(pool, quote_id).await?) {
+        match payment::create_payment_link(pool, order.id, payee).await {
+            Ok(link) => {
+                files.upi_url = Some(link.upi_url);
+                files.qr_url = Some(format!("/api/orders/{}/payment-qr.svg", order.id));
+            }
+            Err(e) => payment_error = Some(e.to_string()),
+        }
+    }
+    let body = if files.upi_url.is_some() {
+        format!("{text}\nPay by UPI with the link or QR code below.")
+    } else {
+        text.to_owned()
+    };
+
+    let msg = chat::add_outbound(pool, enq.customer_id, &body, Some(enquiry_id), &files).await?;
+    quote::set_quote_status(pool, quote_id, "sent").await?;
+    let details = json!({
+        "customer_id": enq.customer_id,
+        "enquiry_id": enquiry_id,
+        "quote_id": quote_id,
+        "message_id": msg.id,
+        "pdf_url": files.pdf_url,
+        "upi_url": files.upi_url,
+        "payment_link_error": payment_error,
+    });
+    audit::record(pool, Actor::Agent, "chat.sent", &details).await?;
+    Ok(msg)
 }
 
 #[cfg(test)]
@@ -191,5 +267,119 @@ mod tests {
             handle_message(&client, &pool, 1, "   ").await,
             Err(ChannelError::EmptyMessage)
         ));
+    }
+
+    /// Draft enquiry 1 directly (no model) and file it for approval, as draft_quote does.
+    async fn pending_quote(pool: &SqlitePool) -> (i64, i64) {
+        use quotient_core::approval::{self, ActionType};
+        let line = quote::LineInput {
+            product_id: 1,
+            qty: 2,
+            unit_price_paise: None,
+        };
+        let q = json!(quote::create_quote(pool, 1, &[line]).await.unwrap());
+        let id = q["id"].as_i64().unwrap();
+        quote::set_quote_status(pool, id, "pending_approval")
+            .await
+            .unwrap();
+        let payload = json!({ "enquiry_id": 1, "quote_id": id, "quote": q,
+            "customer_message": crate::flow::quote_message(&q) });
+        let a = approval::request_approval(pool, ActionType::SendQuote, &payload)
+            .await
+            .unwrap();
+        (id, a.id)
+    }
+
+    fn payee(vpa: &str) -> Payee {
+        Payee {
+            vpa: vpa.into(),
+            name: "Demo Store".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn approval_sends_quote_with_pdf_and_upi_once() {
+        use quotient_core::approval::{Decision, decide};
+        let pool = seeded("deliver").await;
+        let (q, a) = pending_quote(&pool).await;
+        decide(&pool, a, Decision::Approve { note: None })
+            .await
+            .unwrap();
+
+        let (resumed, sent) = on_decision(&pool, a, Some(&payee("demostore@okaxis")))
+            .await
+            .unwrap();
+        assert!(matches!(resumed, Resumed::Send { quote_id, .. } if quote_id == q));
+        let msg = sent.unwrap();
+        assert_eq!((msg.customer_id, msg.direction.as_str()), (1, "out"));
+        assert!(msg.text.contains("PVC Pipe 1/2 inch") && msg.text.contains("Pay by UPI"));
+        assert_eq!(msg.pdf_url, Some(format!("/api/quotes/{q}/pdf")));
+        let upi = msg.upi_url.unwrap();
+        assert!(
+            upi.starts_with("upi://pay?")
+                && upi.contains("pa=demostore@okaxis")
+                && upi.contains("am=424.80"),
+            "{upi}"
+        );
+        assert!(msg.qr_url.unwrap().ends_with("/payment-qr.svg"));
+        assert_eq!(
+            quote::quote_status(&pool, q).await.unwrap().as_deref(),
+            Some("sent")
+        );
+
+        // A second resume does not send again or move the quote back to approved.
+        assert!(matches!(
+            on_decision(&pool, a, None).await,
+            Err(ChannelError::AlreadySent(_))
+        ));
+        assert_eq!(
+            quote::quote_status(&pool, q).await.unwrap().as_deref(),
+            Some("sent")
+        );
+        assert_eq!(chat::list_messages(&pool, 1).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn quote_still_sent_without_or_with_bad_upi_id_and_reject_sends_nothing() {
+        use quotient_core::approval::{Decision, decide};
+        let pool = seeded("deliver-nopay").await;
+
+        let (_, a) = pending_quote(&pool).await;
+        decide(&pool, a, Decision::Approve { note: None })
+            .await
+            .unwrap();
+        let (_, sent) = on_decision(&pool, a, None).await.unwrap();
+        let msg = sent.unwrap();
+        assert!(msg.pdf_url.is_some() && msg.upi_url.is_none() && !msg.text.contains("UPI"));
+
+        let (_, a) = pending_quote(&pool).await;
+        decide(&pool, a, Decision::Approve { note: None })
+            .await
+            .unwrap();
+        let (_, sent) = on_decision(&pool, a, Some(&payee("not a vpa")))
+            .await
+            .unwrap();
+        assert!(sent.unwrap().upi_url.is_none());
+        let log = audit::list(&pool, 1).await.unwrap();
+        assert!(
+            log[0].details["payment_link_error"]
+                .as_str()
+                .unwrap()
+                .contains("VPA")
+        );
+
+        let (_, a) = pending_quote(&pool).await;
+        decide(
+            &pool,
+            a,
+            Decision::Reject {
+                reason: "no".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let (resumed, sent) = on_decision(&pool, a, None).await.unwrap();
+        assert!(matches!(resumed, Resumed::Rejected { .. }) && sent.is_none());
+        assert_eq!(chat::list_messages(&pool, 1).await.unwrap().len(), 2);
     }
 }

@@ -46,6 +46,7 @@ impl From<ChannelError> for ApiError {
         match e {
             ChannelError::UnknownCustomer(_) => ApiError(StatusCode::NOT_FOUND, e.to_string()),
             ChannelError::EmptyMessage => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
+            ChannelError::AlreadySent(_) => ApiError(StatusCode::CONFLICT, e.to_string()),
             ChannelError::Db(db) => db.into(),
             ChannelError::Flow(FlowError::Db(db)) => db.into(),
             // Model or Groq failure: the customer's message is stored, the enquiry is `failed`.
@@ -221,5 +222,37 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(body["error"], "GROQ_API_KEY is not set");
+    }
+
+    #[tokio::test]
+    async fn approving_a_quote_delivers_it_to_the_customer_chat() {
+        use quotient_core::approval::{ActionType, request_approval};
+        use quotient_core::quote::{LineInput, create_quote};
+        let db = db("deliver").await;
+        let line = LineInput {
+            product_id: 1,
+            qty: 2,
+            unit_price_paise: None,
+        };
+        let q = json!(create_quote(&db, 1, &[line]).await.unwrap());
+        let payload = json!({ "enquiry_id": 1, "quote_id": q["id"], "quote": q,
+            "customer_message": "Quotation #1" });
+        let a = request_approval(&db, ActionType::SendQuote, &payload)
+            .await
+            .unwrap();
+        let app = crate::app(db.clone()).merge(router(db, None));
+
+        let uri = format!("/api/approvals/{}/decision", a.id);
+        let (s, body) = call(&app, "POST", &uri, Some(json!({ "decision": "approve" }))).await;
+        assert_eq!(
+            (s, body["status"].clone()),
+            (StatusCode::OK, json!("approved"))
+        );
+
+        let (_, thread) = call(&app, "GET", "/api/chat/1", None).await;
+        let msgs = thread.as_array().unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0]["text"], "Quotation #1");
+        assert_eq!(msgs[0]["pdf_url"], format!("/api/quotes/{}/pdf", q["id"]));
     }
 }

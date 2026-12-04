@@ -49,6 +49,37 @@ pub async fn add_message(
     .await
 }
 
+/// Links sent with an outgoing message (quote PDF, UPI payment link and its QR image).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Attachments {
+    pub pdf_url: Option<String>,
+    pub upi_url: Option<String>,
+    pub qr_url: Option<String>,
+}
+
+/// Store an outgoing message with attachments.
+pub async fn add_outbound(
+    pool: &SqlitePool,
+    customer_id: i64,
+    text: &str,
+    enquiry_id: Option<i64>,
+    attachments: &Attachments,
+) -> Result<ChatMessage, DbError> {
+    sqlx::query_as(
+        "INSERT INTO chat_messages (customer_id, direction, text, enquiry_id, pdf_url, upi_url, qr_url)
+         VALUES (?, 'out', ?, ?, ?, ?, ?)
+         RETURNING id, customer_id, direction, text, enquiry_id, pdf_url, upi_url, qr_url, created_at",
+    )
+    .bind(customer_id)
+    .bind(text)
+    .bind(enquiry_id)
+    .bind(&attachments.pdf_url)
+    .bind(&attachments.upi_url)
+    .bind(&attachments.qr_url)
+    .fetch_one(pool)
+    .await
+}
+
 /// A customer's thread, oldest first.
 pub async fn list_messages(
     pool: &SqlitePool,
@@ -104,6 +135,48 @@ mod tests {
                 .await
                 .is_err(),
             "unknown customer"
+        );
+    }
+
+    #[tokio::test]
+    async fn outbound_message_with_attachments_and_order_lookup() {
+        let path =
+            std::env::temp_dir().join(format!("quotient-chat-out-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let pool = connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
+        seed(&pool).await.unwrap();
+
+        let files = Attachments {
+            pdf_url: Some("/api/quotes/1/pdf".into()),
+            ..Default::default()
+        };
+        let sent = add_outbound(&pool, 2, "Your quote", Some(2), &files)
+            .await
+            .unwrap();
+        assert_eq!(sent.direction, "out");
+        assert_eq!(sent.pdf_url.as_deref(), Some("/api/quotes/1/pdf"));
+        assert_eq!(sent.upi_url, None);
+
+        let line = crate::quote::LineInput {
+            product_id: 1,
+            qty: 1,
+            unit_price_paise: None,
+        };
+        let q = crate::quote::create_quote(&pool, 1, &[line]).await.unwrap();
+        assert_eq!(
+            crate::order::order_for_quote(&pool, q.id).await.unwrap(),
+            None
+        );
+        let o = crate::order::create_order(&pool, q.id).await.unwrap();
+        assert_eq!(
+            crate::order::order_for_quote(&pool, q.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            o.id
         );
     }
 }
