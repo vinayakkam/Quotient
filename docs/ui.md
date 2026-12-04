@@ -97,3 +97,26 @@ Steps are in `docs/deploy.md` (P1/T26).
 2. Customer link (P1/T24), PWA (P1/T25), Vercel (P1/T26).
 3. Pages in parallel: P1 customer chat and approvals; P2 dashboard, orders, catalog, metrics.
 4. Notifications, accessibility pass, end-to-end run on a phone (P1/T31–T32, P2/T30).
+
+## 6. Accessibility check (P1/T32)
+
+Measured contrast (WCAG 2.2 AA):
+
+| Pair | Light | Dark | Needed |
+|---|---|---|---|
+| Body text on page | 19.8 | 19.3 | 4.5 |
+| Muted text on page / on surface | 6.7 / 6.1 | 8.3 / 7.5 | 4.5 |
+| Placeholder (no opacity) | 6.7 | 8.3 | 4.5 |
+| Form control edge (`--control`) on page / surface | 3.7 / 3.4 | 3.9 / 3.5 | 3 |
+| Time on chat bubbles | 7.6 | 9.3 | 4.5 |
+
+Rules every page follows:
+
+- Every input has a label (visible, or `.sr-only` where the layout has none).
+- Icon-only buttons have `aria-label`; the theme button says which theme is on.
+- Keyboard: skip link, visible focus ring, approval tabs move with the arrow keys.
+- `hidden` always hides; `prefers-reduced-motion` turns animations off.
+- Pages that load data show a loading line (`aria-busy`), an empty message and an error message.
+- The chat thread is a `log` region that is not read out on every redraw; new shop messages
+  are announced once through a separate polite live region.
+- Touch targets are at least 44px on phones; sticky action bars sit above the tab bar.

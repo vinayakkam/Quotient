@@ -131,6 +131,7 @@ function renderQuote(a: Approval, enquiry: Enquiry | null) {
     parts.push(el("h2", "", "Message the customer will get"), el("p", "message", a.payload.customer_message));
   }
   quotePanel.replaceChildren(...parts);
+  quotePanel.removeAttribute("aria-busy");
 }
 
 function renderSummary(a: Approval) {
@@ -290,4 +291,8 @@ async function load() {
   renderActions(a);
 }
 
-load().catch((err) => say(flash, `Cannot load approval: ${(err as Error).message}`, "error"));
+load().catch((err) => {
+  say(flash, `Cannot load approval: ${(err as Error).message}`, "error");
+  quotePanel.removeAttribute("aria-busy");
+  quotePanel.replaceChildren(el("p", "meta", "Nothing to show. Go back to the approvals list and try again."));
+});

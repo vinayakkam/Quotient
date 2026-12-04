@@ -190,6 +190,7 @@ async function load() {
   was.textContent = `Before editing: ${rupees(q.total_paise)}`;
   for (const l of q.lines) rows.push(row(l));
   list.replaceChildren(...rows.map((r) => r.li));
+  list.removeAttribute("aria-busy");
   recalc();
 }
 
