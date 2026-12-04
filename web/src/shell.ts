@@ -16,6 +16,7 @@ const ICONS = {
   home: "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
   approvals: "M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9",
   chat: "M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12z",
+  inbox: "M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z",
   orders: "M6 2h12l2 4v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6zM4 6h16M9 10a3 3 0 0 0 6 0",
   inventory: "M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8",
   metrics: "M4 20V10M10 20V4M16 20v-7M22 20H2",
@@ -39,6 +40,7 @@ const GROUPS: { title: string; links: Link[] }[] = [
     links: [
       { label: "Dashboard", href: "/dashboard.html", icon: "home" },
       { label: "Approvals", href: "/approvals.html", icon: "approvals" },
+      { label: "Enquiries", href: "/enquiries.html", icon: "inbox" },
       { label: "Orders", href: "/owner.html#orders-h", icon: "orders" },
       { label: "Chat", href: "/chat.html", icon: "chat" },
       { label: "Catalog", href: "/catalog.html", icon: "inventory" },
