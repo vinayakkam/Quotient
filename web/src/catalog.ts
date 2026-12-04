@@ -37,7 +37,19 @@ let stockFilter: StockFilter = "all";
 let photos = new Map<number, string>();
 
 const ok = (t: string) => say(flash, t, "ok");
-const fail = (t: string) => say(flash, t, "error");
+/// Errors also scroll into view: the message sits at the top, forms can be far below.
+const fail = (t: string) => {
+  say(flash, t, "error");
+  flash.scrollIntoView({ block: "center", behavior: "smooth" });
+};
+
+/// A readable SKU from category and name: letters and digits only, words joined by "-",
+/// at most 40 characters (the server's limit).
+function makeSku(category: string, name: string): string {
+  const words = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+  const prefix = words(category)[0]?.slice(0, 3) ?? "ITM";
+  return [prefix, ...words(name)].join("-").slice(0, 40).replace(/-+$/, "");
+}
 
 function gstInput(label: string, value = ""): HTMLInputElement {
   const i = input(label, value);
@@ -246,7 +258,7 @@ async function loadCategories() {
 function buildAddForm() {
   const name = input("Name");
   name.classList.add("wide");
-  const sku = input("SKU, e.g. FIT-TAP-050");
+  const sku = input("SKU (blank = automatic)");
   const unit = input("Unit, e.g. pcs");
   const price = input("Price (₹)");
   price.inputMode = "decimal";
@@ -260,6 +272,8 @@ function buildAddForm() {
   addForm.append(name, sku, unit, price, gst, hsn, stock, cat, add);
   addForm.addEventListener("submit", (e) => {
     e.preventDefault();
+    // SKU left blank: make one from the category and name, e.g. PIP-PVC-PIPE-3-INCH-3-M.
+    if (!sku.value.trim()) sku.value = makeSku(cat.value, name.value);
     const body = {
       name: name.value,
       sku: sku.value,
