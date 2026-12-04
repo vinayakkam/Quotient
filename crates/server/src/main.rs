@@ -33,6 +33,7 @@ mod product_images;
 mod settings_api;
 mod shop_logo;
 mod tenants;
+mod turso;
 mod whatsapp;
 mod scheduler;
 
@@ -59,7 +60,8 @@ async fn main() {
     let template = std::env::var("SHOP_DATABASE_URL").unwrap_or_else(|_| "sqlite://shops/shop-{id}.db".into());
     let tenants = tenants::Tenants::new(accounts, template, legacy_exists.then_some(legacy.as_str()), None)
         .await
-        .unwrap_or_else(|e| panic!("cannot start shops: {}", e.1));
+        .unwrap_or_else(|e| panic!("cannot start shops: {}", e.1))
+        .with_turso(turso::Turso::from_env());
 
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
