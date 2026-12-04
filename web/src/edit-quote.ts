@@ -169,7 +169,7 @@ form.addEventListener("submit", async (e) => {
     });
     const next = await findReplanned();
     // The rebuilt quote waits for a final approval on its detail page.
-    location.href = next ? `/approval.html?id=${next}` : "/owner.html#approvals-h";
+    location.href = next ? `/approval.html?id=${next}` : "/approvals.html";
   } catch (err) {
     say(flash, `Not saved: ${(err as Error).message}`, "error");
     submit.disabled = false;

@@ -213,7 +213,7 @@ async function decide(body: Record<string, unknown>, done: string) {
 function renderActions(a: Approval) {
   if (a.status !== "pending") {
     const back = el("a", "button", "Back to approvals");
-    back.href = "/owner.html#approvals-h";
+    back.href = "/approvals.html";
     actions.replaceChildren(back);
     return;
   }

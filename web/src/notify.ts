@@ -67,7 +67,7 @@ function alert(newest: Pending[]) {
   const n = new Notification("Quotient: approval needed", { body, icon: "/icons/icon-192.png", tag: "quotient-approvals" });
   n.onclick = () => {
     window.focus();
-    location.href = newest.length > 1 ? "/owner.html#approvals-h" : `/approval.html?id=${a.id}`;
+    location.href = newest.length > 1 ? "/approvals.html" : `/approval.html?id=${a.id}`;
   };
 }
 

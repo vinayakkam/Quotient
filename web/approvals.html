@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Styles load from the HTML, so a page stays readable even if a script fails. -->
+    <link rel="stylesheet" href="/src/theme.css" />
+    <link rel="stylesheet" href="/src/shell.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Quotient" />
+    <title>Approvals · Quotient</title>
+    <style>
+      .filters { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; margin: var(--space-3) 0; }
+      .list { margin-top: var(--space-3); }
+      .row-card { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-2); color: var(--text); text-decoration: none; }
+      .row-card:hover { background: var(--surface); }
+      .row-card .who { font-weight: 700; }
+      .row-card .right { text-align: right; flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-1); }
+      .row-card .amount { font-variant-numeric: tabular-nums; font-weight: 600; }
+      .empty { color: var(--muted); padding: var(--space-4) 0; }
+      #flash { min-height: 1.5em; }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Pages"><a href="/dashboard.html">Dashboard</a><a href="/approvals.html" aria-current="page">Approvals</a><a href="/chat.html">Customer chat</a><a href="/catalog.html">Catalog</a><a href="/">Settings</a></nav>
+    <h1>Approvals</h1>
+    <p class="meta">Nothing reaches a customer until you approve it. Oldest first; updates every few seconds.</p>
+    <p id="flash" role="status"></p>
+
+    <div class="tabs" role="tablist" aria-label="Approvals">
+      <button type="button" role="tab" data-status="pending" aria-selected="true">Waiting</button>
+      <button type="button" role="tab" data-status="decided" aria-selected="false">Decided</button>
+    </div>
+    <div class="filters">
+      <select id="type" aria-label="Type">
+        <option value="">All types</option>
+        <option value="send_quote">Quotes</option>
+        <option value="reminder">Payment reminders</option>
+        <option value="discount">Discounts</option>
+        <option value="payment_link">Payment links</option>
+      </select>
+      <span id="count" class="meta" role="status"></span>
+    </div>
+    <div id="list" class="list"></div>
+
+    <script type="module" src="/src/approvals.ts"></script>
+  </body>
+</html>

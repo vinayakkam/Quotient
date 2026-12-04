@@ -38,7 +38,7 @@ const GROUPS: { title: string; links: Link[] }[] = [
     title: "Main",
     links: [
       { label: "Dashboard", href: "/dashboard.html", icon: "home" },
-      { label: "Approvals", href: "/owner.html#approvals-h", icon: "approvals" },
+      { label: "Approvals", href: "/approvals.html", icon: "approvals" },
       { label: "Orders", href: "/owner.html#orders-h", icon: "orders" },
       { label: "Chat", href: "/chat.html", icon: "chat" },
       { label: "Catalog", href: "/catalog.html", icon: "inventory" },
@@ -146,7 +146,7 @@ function topBar() {
   search.append(icon("search"), input);
 
   const bell = make("a", "icon-button bell");
-  bell.href = "/owner.html#approvals-h";
+  bell.href = "/approvals.html";
   bell.setAttribute("aria-label", "Pending approvals");
   const count = make("span", "count");
   count.id = "notify-count";
