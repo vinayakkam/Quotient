@@ -10,6 +10,6 @@ pub mod tools;
 
 pub use agent::{Agent, AgentError, Run, Tool};
 pub use client::{Client, Error};
-pub use flow::{FlowError, Outcome, draft_quote};
+pub use flow::{FlowError, Outcome, Resumed, draft_quote, resume};
 pub use parse::{ParseError, ParsedEnquiry, RequestedItem, parse_enquiry};
 pub use tools::shop_tools;
