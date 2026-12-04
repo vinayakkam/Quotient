@@ -7,7 +7,9 @@ type Field = { value: string | null; source: "settings" | "env" | "default" | nu
 type Settings = Record<string, Field>;
 
 const KEY = "groq_api_key";
-const PLAIN = ["groq_model", "shop_upi_id", "shop_name"];
+// Secrets are never sent back by the server; their fields stay empty unless replaced.
+const SECRETS = [KEY, "twilio_auth_token"];
+const PLAIN = ["groq_model", "shop_upi_id", "shop_name", "twilio_account_sid", "twilio_whatsapp_from", "public_base_url"];
 
 fetch("/api/health")
   .then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
@@ -27,10 +29,10 @@ function render(s: Settings) {
   for (const [name, field] of Object.entries(s)) {
     const label = form.querySelector<HTMLSpanElement>(`[data-source="${name}"]`);
     if (label) label.textContent = field.source ? `(from ${field.source})` : "(not set)";
-    if (name === KEY) {
-      // The server never returns the key, only its last 4 characters.
-      input(KEY).value = "";
-      input(KEY).placeholder = field.value ? `saved ${field.value}, type to replace` : "gsk_...";
+    if (SECRETS.includes(name)) {
+      // The server never returns a secret, only its last 4 characters.
+      input(name).value = "";
+      input(name).placeholder = field.value ? `saved ${field.value}, type to replace` : "";
     } else {
       input(name).value = field.value ?? "";
     }
@@ -52,8 +54,10 @@ form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const body: Record<string, string> = {};
   for (const name of PLAIN) body[name] = input(name).value;
-  const key = input(KEY).value.trim();
-  if (key) body[KEY] = key;
+  for (const name of SECRETS) {
+    const value = input(name).value.trim();
+    if (value) body[name] = value;
+  }
   try {
     render(await request("PUT", body));
     show("Saved.", "ok");

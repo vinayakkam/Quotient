@@ -1,7 +1,7 @@
-//! Settings panel API: Groq key and model, shop UPI id and name.
+//! Settings panel API: Groq key and model, shop UPI id and name, WhatsApp (Twilio).
 //!
 //! GET /api/settings  -> each setting's effective value and source; the key is masked
-//! PUT /api/settings  {"groq_api_key"?, "groq_model"?, "shop_upi_id"?, "shop_name"?}
+//! PUT /api/settings  any of the keys in `settings::KEYS`
 //!                    a string saves it, "" clears it (the .env value applies again)
 //!
 //! Only requests from this machine are served: anyone else on the network could
@@ -60,7 +60,7 @@ async fn current(db: &SqlitePool) -> Result<BTreeMap<&'static str, Field>, ApiEr
             Source::Env => "env",
         });
         let value = found.map(|(v, _)| {
-            if key == settings::GROQ_API_KEY {
+            if settings::SECRETS.contains(&key) {
                 let tail: String = v
                     .chars()
                     .rev()
@@ -236,5 +236,21 @@ mod tests {
         assert_eq!(s, StatusCode::FORBIDDEN);
         let (s, _) = call(&app, "PUT", Some(json!({ "shop_upi_id": "thief@okaxis" }))).await;
         assert_eq!(s, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn twilio_token_is_masked_like_the_groq_key() {
+        let local: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let app = router(db("twilio").await).layer(MockConnectInfo(local));
+        let body =
+            json!({ "twilio_auth_token": "twilio_token_abcd9876", "twilio_account_sid": "AC123" });
+        let (s, out) = call(&app, "PUT", Some(body)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(out["twilio_auth_token"]["value"], "…9876");
+        assert_eq!(out["twilio_account_sid"]["value"], "AC123");
+        assert!(
+            !out.to_string().contains("twilio_token"),
+            "token must never be returned"
+        );
     }
 }

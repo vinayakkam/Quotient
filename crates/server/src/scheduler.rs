@@ -81,9 +81,15 @@ mod tests {
     async fn pass_drafts_a_reminder_for_an_unpaid_order() {
         let path = std::env::temp_dir().join(format!("quotient-sched-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let db = quotient_core::connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        let db = quotient_core::connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
         quotient_core::seed(&db).await.unwrap();
-        let line = LineInput { product_id: 1, qty: 2, unit_price_paise: None };
+        let line = LineInput {
+            product_id: 1,
+            qty: 2,
+            unit_price_paise: None,
+        };
         let q = create_quote(&db, 1, &[line]).await.unwrap();
         let order = create_order(&db, q.id).await.unwrap();
 

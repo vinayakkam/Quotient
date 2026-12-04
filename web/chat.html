@@ -18,7 +18,9 @@
       .files a { display: inline-block; margin: 6px 12px 0 0; }
       .files img { display: block; width: 160px; height: 160px; margin-top: 8px; background: #fff; }
       form.send { display: flex; gap: 8px; margin-top: 12px; }
-      form.send input { flex: 1; }
+      form.send input { flex: 1; min-width: 0; }
+      form.send { flex-wrap: wrap; }
+      #mic[aria-pressed="true"] { background: #ffc6c6; }
       #state { margin-top: 8px; min-height: 1.5em; color: #595959; }
       .error { color: #bd0a0a; }
     </style>
@@ -34,7 +36,12 @@
     </div>
     <div id="thread" aria-live="polite"></div>
     <form class="send">
-      <input id="message" autocomplete="off" placeholder="Type a message, e.g. Need 20 PVC pipe half inch" />
+      <input id="message" autocomplete="off" placeholder="Type or speak, e.g. Need 20 PVC pipe half inch" />
+      <select id="lang" aria-label="Speech language">
+        <option value="en-IN">English</option>
+        <option value="hi-IN">Hindi</option>
+      </select>
+      <button type="button" id="mic" aria-pressed="false">Speak</button>
       <button type="submit" id="send">Send</button>
     </form>
     <p id="state" role="status"></p>

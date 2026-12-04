@@ -10,14 +10,55 @@ pub const GROQ_API_KEY: &str = "groq_api_key";
 pub const GROQ_MODEL: &str = "groq_model";
 pub const SHOP_UPI_ID: &str = "shop_upi_id";
 pub const SHOP_NAME: &str = "shop_name";
+pub const TWILIO_ACCOUNT_SID: &str = "twilio_account_sid";
+pub const TWILIO_AUTH_TOKEN: &str = "twilio_auth_token";
+/// Twilio WhatsApp sender, e.g. `whatsapp:+14155238886` (the sandbox number).
+pub const TWILIO_WHATSAPP_FROM: &str = "twilio_whatsapp_from";
+/// Public https URL of this server (e.g. an ngrok tunnel) that Twilio calls; needed to
+/// check Twilio's request signature.
+pub const PUBLIC_BASE_URL: &str = "public_base_url";
 
 /// Every setting the panel edits, with the environment variable it overrides.
-pub const KEYS: [(&str, &str); 4] = [
+pub const KEYS: [(&str, &str); 8] = [
     (GROQ_API_KEY, "GROQ_API_KEY"),
     (GROQ_MODEL, "GROQ_MODEL"),
     (SHOP_UPI_ID, "SHOP_UPI_ID"),
     (SHOP_NAME, "SHOP_NAME"),
+    (TWILIO_ACCOUNT_SID, "TWILIO_ACCOUNT_SID"),
+    (TWILIO_AUTH_TOKEN, "TWILIO_AUTH_TOKEN"),
+    (TWILIO_WHATSAPP_FROM, "TWILIO_WHATSAPP_FROM"),
+    (PUBLIC_BASE_URL, "PUBLIC_BASE_URL"),
 ];
+
+/// Settings never returned in full by the API (only their last 4 characters).
+pub const SECRETS: [&str; 2] = [GROQ_API_KEY, TWILIO_AUTH_TOKEN];
+
+/// WhatsApp through Twilio, when all of it is configured.
+#[derive(Debug, Clone)]
+pub struct Twilio {
+    pub account_sid: String,
+    pub auth_token: String,
+    pub whatsapp_from: String,
+    pub public_base_url: String,
+}
+
+pub async fn twilio(pool: &SqlitePool) -> Result<Option<Twilio>, DbError> {
+    let get = |key, env| lookup(pool, key, env);
+    let (Some(sid), Some(token), Some(from), Some(base)) = (
+        get(TWILIO_ACCOUNT_SID, "TWILIO_ACCOUNT_SID").await?,
+        get(TWILIO_AUTH_TOKEN, "TWILIO_AUTH_TOKEN").await?,
+        get(TWILIO_WHATSAPP_FROM, "TWILIO_WHATSAPP_FROM").await?,
+        get(PUBLIC_BASE_URL, "PUBLIC_BASE_URL").await?,
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(Twilio {
+        account_sid: sid.0,
+        auth_token: token.0,
+        whatsapp_from: from.0,
+        public_base_url: base.0,
+    }))
+}
 
 pub const DEFAULT_SHOP_NAME: &str = "Quotient Demo Store";
 

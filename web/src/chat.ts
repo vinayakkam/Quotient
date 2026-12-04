@@ -146,3 +146,57 @@ loadCustomers()
   .then(refresh)
   .catch((err) => status(`Cannot load customers: ${(err as Error).message}`, true));
 setInterval(refresh, POLL_MS);
+
+// Voice input with the browser's speech recognition (Chrome and Edge). The transcript is
+// put in the message box for the customer to check before sending; nothing is sent by voice.
+type Recognition = {
+  lang: string;
+  interimResults: boolean;
+  start(): void;
+  stop(): void;
+  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+};
+type RecognitionCtor = new () => Recognition;
+
+const mic = document.querySelector<HTMLButtonElement>("#mic")!;
+const lang = document.querySelector<HTMLSelectElement>("#lang")!;
+const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
+const SpeechRecognitionCtor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+
+if (!SpeechRecognitionCtor) {
+  mic.disabled = true;
+  lang.disabled = true;
+  mic.title = "Voice input needs Chrome or Edge";
+} else {
+  let active: Recognition | null = null;
+  const setListening = (on: boolean) => {
+    mic.setAttribute("aria-pressed", String(on));
+    mic.textContent = on ? "Stop" : "Speak";
+  };
+  mic.addEventListener("click", () => {
+    if (active) {
+      active.stop();
+      return;
+    }
+    const rec = new SpeechRecognitionCtor();
+    rec.lang = lang.value;
+    rec.interimResults = true;
+    const before = input.value.trim();
+    rec.onresult = (e) => {
+      const heard = Array.from(e.results, (r) => r[0].transcript).join(" ").trim();
+      input.value = before ? `${before} ${heard}` : heard;
+    };
+    rec.onerror = (e) => status(`Voice input failed: ${e.error}`, true);
+    rec.onend = () => {
+      active = null;
+      setListening(false);
+      input.focus();
+    };
+    active = rec;
+    setListening(true);
+    status("Listening...");
+    rec.start();
+  });
+}

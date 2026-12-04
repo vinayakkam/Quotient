@@ -1,0 +1,390 @@
+//! WhatsApp through Twilio (sandbox or a real sender).
+//!
+//! POST /api/whatsapp/webhook   Twilio calls this for each incoming WhatsApp message.
+//!                              The reply is TwiML, so the answer goes back on WhatsApp.
+//! `send`                        pushes an approved quote to the customer's WhatsApp.
+//!
+//! Every webhook request must carry a valid `X-Twilio-Signature` (HMAC-SHA1 of the public
+//! URL plus the sorted form fields, keyed by the auth token). Without that check anyone
+//! could post messages as any phone number. Until Twilio is configured in settings
+//! (account SID, auth token, WhatsApp sender, public URL) the webhook answers 503.
+
+use std::collections::BTreeMap;
+
+use axum::{
+    Form, Router,
+    extract::State,
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use hmac::{Hmac, KeyInit, Mac};
+use quotient_agent::{Client, handle_message, llm_client, resolve_customer};
+use quotient_core::{
+    SqlitePool,
+    audit::{self, Actor},
+    customer,
+    settings::{self, Twilio},
+};
+use serde_json::json;
+use sha1::Sha1;
+
+const PATH: &str = "/api/whatsapp/webhook";
+const OFFLINE_TEXT: &str =
+    "Thank you! We have received your message and our team will get back to you shortly.";
+
+#[derive(Clone)]
+struct WhatsAppState {
+    db: SqlitePool,
+    /// Fixed client for tests; `None` reads the Groq key from settings per request.
+    llm: Option<Client>,
+}
+
+pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
+    Router::new()
+        .route(PATH, post(webhook))
+        .with_state(WhatsAppState { db, llm })
+}
+
+/// Twilio's signature: base64(HMAC-SHA1(auth_token, url + each sorted key and value)).
+fn signature(auth_token: &str, url: &str, params: &BTreeMap<String, String>) -> String {
+    let mut mac = Hmac::<Sha1>::new_from_slice(auth_token.as_bytes()).expect("HMAC takes any key");
+    mac.update(url.as_bytes());
+    for (k, v) in params {
+        mac.update(k.as_bytes());
+        mac.update(v.as_bytes());
+    }
+    STANDARD.encode(mac.finalize().into_bytes())
+}
+
+fn valid_signature(
+    twilio: &Twilio,
+    headers: &HeaderMap,
+    params: &BTreeMap<String, String>,
+) -> bool {
+    let Some(given) = headers
+        .get("x-twilio-signature")
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let url = format!("{}{PATH}", twilio.public_base_url.trim_end_matches('/'));
+    let expected = signature(&twilio.auth_token, &url, params);
+    // Constant-time compare, so the signature cannot be guessed byte by byte.
+    given.len() == expected.len()
+        && given
+            .bytes()
+            .zip(expected.bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn twiml(text: &str) -> Response {
+    let body = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Message>{}</Message></Response>",
+        xml_escape(text)
+    );
+    ([(header::CONTENT_TYPE, "text/xml")], body).into_response()
+}
+
+fn plain(code: StatusCode, text: &str) -> Response {
+    (code, text.to_owned()).into_response()
+}
+
+async fn webhook(
+    State(s): State<WhatsAppState>,
+    headers: HeaderMap,
+    Form(params): Form<BTreeMap<String, String>>,
+) -> Response {
+    let twilio = match settings::twilio(&s.db).await {
+        Ok(Some(t)) => t,
+        Ok(None) => {
+            return plain(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "WhatsApp is not configured",
+            );
+        }
+        Err(e) => {
+            tracing::error!("settings: {e}");
+            return plain(StatusCode::INTERNAL_SERVER_ERROR, "database error");
+        }
+    };
+    if !valid_signature(&twilio, &headers, &params) {
+        tracing::warn!("rejected WhatsApp webhook with a bad or missing Twilio signature");
+        return plain(StatusCode::FORBIDDEN, "invalid signature");
+    }
+
+    let from = params.get("From").map(String::as_str).unwrap_or_default();
+    let phone = from.strip_prefix("whatsapp:").unwrap_or(from);
+    let text = params.get("Body").map(|b| b.trim()).unwrap_or_default();
+    let name = params.get("ProfileName").map(String::as_str);
+    if text.is_empty() {
+        return twiml("Please send your order as a text message.");
+    }
+
+    let reply = async {
+        let customer_id = resolve_customer(&s.db, None, Some(phone), name).await?;
+        let llm = match s.llm.clone() {
+            Some(c) => c,
+            None => match llm_client(&s.db).await? {
+                Some(c) => c,
+                None => return Ok::<_, quotient_agent::ChannelError>(OFFLINE_TEXT.to_owned()),
+            },
+        };
+        let r = handle_message(&llm, &s.db, customer_id, text).await?;
+        Ok(r.reply.map_or_else(|| OFFLINE_TEXT.to_owned(), |m| m.text))
+    }
+    .await;
+    // Always answer 200 with a message: Twilio retries errors, which would repeat the order.
+    match reply {
+        Ok(text) => twiml(&text),
+        Err(e) => {
+            tracing::warn!("WhatsApp message from {phone} not handled: {e}");
+            twiml(OFFLINE_TEXT)
+        }
+    }
+}
+
+/// Send `text` to the customer's WhatsApp, if Twilio is configured and the customer has a
+/// phone number. Failures are audited, not returned: the quote already went to the chat.
+pub async fn send(db: &SqlitePool, customer_id: i64, text: &str) {
+    let result = async {
+        let Some(twilio) = settings::twilio(db).await.map_err(|e| e.to_string())? else {
+            return Ok(None);
+        };
+        let Some(phone) = customer::get_customer(db, customer_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .and_then(|c| c.phone)
+        else {
+            return Ok(None);
+        };
+        let base =
+            std::env::var("TWILIO_API_BASE").unwrap_or_else(|_| "https://api.twilio.com".into());
+        let url = format!(
+            "{base}/2010-04-01/Accounts/{}/Messages.json",
+            twilio.account_sid
+        );
+        let to = format!("whatsapp:{phone}");
+        let res = reqwest::Client::new()
+            .post(url)
+            .basic_auth(&twilio.account_sid, Some(&twilio.auth_token))
+            .form(&[
+                ("From", twilio.whatsapp_from.as_str()),
+                ("To", to.as_str()),
+                ("Body", text),
+            ])
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let status = res.status();
+        let body = res.text().await.unwrap_or_default();
+        if status.is_success() {
+            Ok(Some(to))
+        } else {
+            Err(format!("Twilio {status}: {body}"))
+        }
+    }
+    .await;
+    let (action, details) = match result {
+        Ok(None) => return,
+        Ok(Some(to)) => (
+            "whatsapp.sent",
+            json!({ "customer_id": customer_id, "to": to }),
+        ),
+        Err(e) => (
+            "whatsapp.failed",
+            json!({ "customer_id": customer_id, "error": e }),
+        ),
+    };
+    if let Err(e) = audit::record(db, Actor::Agent, action, &details).await {
+        tracing::warn!("audit {action}: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+    use axum::http::Request;
+    use quotient_core::settings::set_setting;
+    use std::time::Duration;
+    use tower::ServiceExt;
+
+    const BASE: &str = "https://shop.example.ngrok.app";
+
+    async fn configured(name: &str) -> SqlitePool {
+        let path =
+            std::env::temp_dir().join(format!("quotient-wa-{name}-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = quotient_core::connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
+        quotient_core::seed(&db).await.unwrap();
+        for (k, v) in [
+            (settings::TWILIO_ACCOUNT_SID, "AC123"),
+            (settings::TWILIO_AUTH_TOKEN, "secret-token"),
+            (settings::TWILIO_WHATSAPP_FROM, "whatsapp:+14155238886"),
+            (settings::PUBLIC_BASE_URL, BASE),
+        ] {
+            set_setting(&db, k, Some(v)).await.unwrap();
+        }
+        db
+    }
+
+    /// Fake Groq that asks a clarifying question.
+    async fn fake_groq() -> Client {
+        let reply = json!({ "choices": [{ "message": { "role": "assistant",
+            "content": r#"{"items":[],"notes":null,"clarification":"Which size & type?"}"# } }] });
+        let app = Router::new().route(
+            "/chat/completions",
+            post(move || async move { axum::Json(reply) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Client::new("k".into(), Duration::from_secs(5))
+            .unwrap()
+            .with_base_url(url)
+    }
+
+    fn form(params: &BTreeMap<String, String>) -> String {
+        params
+            .iter()
+            .map(|(k, v)| {
+                format!(
+                    "{k}={}",
+                    v.replace('+', "%2B").replace(' ', "+").replace(':', "%3A")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("&")
+    }
+
+    async fn post_webhook(
+        app: &Router,
+        params: &BTreeMap<String, String>,
+        sig: &str,
+    ) -> (StatusCode, String) {
+        let req = Request::post(PATH)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .header("x-twilio-signature", sig)
+            .body(Body::from(form(params)))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    fn params(from: &str, body: &str) -> BTreeMap<String, String> {
+        BTreeMap::from([
+            ("From".to_owned(), format!("whatsapp:{from}")),
+            ("Body".to_owned(), body.to_owned()),
+            ("ProfileName".to_owned(), "Asha".to_owned()),
+        ])
+    }
+
+    #[test]
+    fn signature_depends_on_token_url_and_every_field() {
+        let p = params("+919000000001", "hi");
+        let url = format!("{BASE}{PATH}");
+        let sig = signature("secret-token", &url, &p);
+        assert_eq!(sig.len(), 28, "base64 of a 20-byte SHA1 HMAC");
+        assert_ne!(sig, signature("other-token", &url, &p));
+        assert_ne!(sig, signature("secret-token", "https://evil.example/x", &p));
+        assert_ne!(
+            sig,
+            signature("secret-token", &url, &params("+919000000002", "hi"))
+        );
+    }
+
+    #[tokio::test]
+    async fn signed_message_is_answered_and_creates_the_customer() {
+        let db = configured("ok").await;
+        let app = router(db.clone(), Some(fake_groq().await));
+        let p = params("+919000000001", "blue pipe chahiye");
+        let sig = signature("secret-token", &format!("{BASE}{PATH}"), &p);
+
+        let (s, body) = post_webhook(&app, &p, &sig).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(
+            body.contains("<Message>Which size &amp; type?</Message>"),
+            "{body}"
+        );
+        let c = customer::find_or_create_by_phone(&db, "+919000000001", None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((c.0.name.as_str(), c.1), ("Asha", false));
+    }
+
+    #[tokio::test]
+    async fn unsigned_or_forged_or_unconfigured_requests_are_refused() {
+        let db = configured("forged").await;
+        let app = router(db.clone(), Some(fake_groq().await));
+        let p = params("+919820011001", "Need 5 bulbs");
+        let (s, _) = post_webhook(&app, &p, "").await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let forged = signature("guessed-token", &format!("{BASE}{PATH}"), &p);
+        let (s, _) = post_webhook(&app, &p, &forged).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert!(
+            quotient_core::chat::list_messages(&db, 1)
+                .await
+                .unwrap()
+                .is_empty(),
+            "nothing stored"
+        );
+
+        set_setting(&db, settings::TWILIO_AUTH_TOKEN, None)
+            .await
+            .unwrap();
+        let (s, _) = post_webhook(&app, &p, "x").await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn send_posts_to_twilio_and_audits() {
+        use std::sync::{Arc, Mutex};
+        let db = configured("send").await;
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let s = seen.clone();
+        let app = Router::new().route(
+            "/2010-04-01/Accounts/AC123/Messages.json",
+            post(move |body: String| {
+                s.lock().unwrap().push(body);
+                async { (StatusCode::CREATED, "{}") }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        // Only this test sets TWILIO_API_BASE; the webhook tests never call Twilio.
+        unsafe { std::env::set_var("TWILIO_API_BASE", &url) };
+
+        // Seed customer 1 has +919820011001.
+        send(&db, 1, "Quotation #1").await;
+        let body = seen.lock().unwrap()[0].clone();
+        assert!(body.contains("To=whatsapp%3A%2B919820011001"), "{body}");
+        assert!(body.contains("Body=Quotation+%231"), "{body}");
+        let log = audit::list(&db, 1).await.unwrap();
+        assert_eq!(log[0].action, "whatsapp.sent");
+
+        // Not configured: nothing is sent or logged.
+        set_setting(&db, settings::TWILIO_ACCOUNT_SID, None)
+            .await
+            .unwrap();
+        send(&db, 1, "again").await;
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+}
