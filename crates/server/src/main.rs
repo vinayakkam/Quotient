@@ -11,7 +11,7 @@ use quotient_core::{
     audit::{self, AuditEntry},
     payment::{self, Payee, PaymentError, PaymentLink},
     pdf,
-    order::OrderError,
+    order::{Order, OrderError},
 };
 use serde_json::json;
 
@@ -67,6 +67,7 @@ fn app(db: SqlitePool) -> Router {
         .route("/api/approvals/{id}/decision", post(decide))
         .route("/api/audit", get(audit_log))
         .route("/api/quotes/{id}/pdf", get(quote_pdf))
+        .route("/api/orders/{id}/paid", post(mark_paid))
         .with_state(db)
 }
 
@@ -177,6 +178,23 @@ async fn payment_qr(
 ) -> Result<Response, ApiError> {
     let link = link_for(&db, &payee, id).await?;
     Ok(([(header::CONTENT_TYPE, "image/svg+xml")], link.qr_svg).into_response())
+}
+
+#[derive(serde::Deserialize)]
+struct PaidBody {
+    /// UPI transaction id (UTR), if the owner has it.
+    #[serde(default)]
+    reference: Option<String>,
+}
+
+/// Owner marks the order paid. Body `{}` or `{"reference": "<UTR>"}`; returns the order.
+async fn mark_paid(
+    State(db): State<SqlitePool>,
+    Path(id): Path<i64>,
+    body: Result<Json<PaidBody>, JsonRejection>,
+) -> Result<Json<Order>, ApiError> {
+    let Json(body) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
+    Ok(Json(payment::mark_paid(&db, id, body.reference.as_deref()).await?))
 }
 
 /// The quote as `application/pdf`. Shop name from `SHOP_NAME`.
@@ -313,6 +331,20 @@ mod tests {
         assert_eq!(res.headers()[header::CONTENT_TYPE], "image/svg+xml");
         let (s, _) = call(&pay, "GET", "/api/orders/999/payment-link", None).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
+        // Owner marks it paid: confirmed once, then 409; no new link after that.
+        let paid = format!("/api/orders/{order_id}/paid");
+        let (s, body) = call(&app, "POST", &paid, Some(json!({"reference": "412345678901"}))).await;
+        assert_eq!((s, body["status"].clone(), body["payment_status"].clone()), (StatusCode::OK, json!("confirmed"), json!("paid")));
+        let (s, _) = call(&app, "POST", &paid, Some(json!({}))).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        let (s, _) = call(&pay, "GET", &format!("/api/orders/{order_id}/payment-link"), None).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        let (s, _) = call(&app, "POST", "/api/orders/999/paid", Some(json!({}))).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (s, body) = call(&app, "POST", &paid, Some(json!({"reference": 5}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(body["error"].is_string());
+
         let unset = payment_router(db.clone(), None);
         let (s, body) = call(&unset, "GET", &format!("/api/orders/{order_id}/payment-link"), None).await;
         assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
