@@ -50,6 +50,8 @@ cargo run -p quotient-agent --bin quotient-cli -- --customer 1 "Need 20 PVC pipe
 
 ## WhatsApp (optional, Twilio sandbox)
 
+Full guide with troubleshooting: [docs/whatsapp.md](docs/whatsapp.md).
+
 1. Expose the server with a tunnel, e.g. `ngrok http 3000`.
 2. In the settings panel (`http://localhost:5173/`) fill in the Twilio account SID, auth token, WhatsApp sender (`whatsapp:+14155238886` for the sandbox) and the tunnel's https URL.
 3. In the Twilio console set the sandbox "When a message comes in" webhook to `<tunnel URL>/api/whatsapp/webhook` (HTTP POST).
