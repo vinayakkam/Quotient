@@ -5,6 +5,8 @@
 import "./theme.css";
 import "./theme";
 import "./shell";
+import { authFetch } from "./auth";
+import { shrink, thumb } from "./product-art";
 import { api, el, input, percentToBps, rupees, rupeesToPaise, say } from "./ui";
 
 type Product = {
@@ -31,6 +33,8 @@ const addForm = document.querySelector<HTMLFormElement>("#add")!;
 const gstForm = document.querySelector<HTMLFormElement>("#gst")!;
 const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"][data-stock]')];
 let stockFilter: StockFilter = "all";
+/// product id -> photo version (updated_at); products without a photo are absent.
+let photos = new Map<number, string>();
 
 const ok = (t: string) => say(flash, t, "ok");
 const fail = (t: string) => say(flash, t, "error");
@@ -82,14 +86,50 @@ function openForm(cell: HTMLTableCellElement, fields: HTMLElement[], submit: str
 function row(p: Product): HTMLTableRowElement {
   const tr = el("tr");
   const nameCell = el("td");
-  nameCell.append(el("div", undefined, p.name), el("div", "meta", `${p.sku} · per ${p.unit}`));
+  const nameText = el("div", "product-name");
+  nameText.append(el("div", undefined, p.name), el("div", "meta", `${p.sku} · per ${p.unit}`));
+  const named = el("div", "product");
+  named.append(thumb(p, photos.get(p.id) ?? null), nameText);
+  nameCell.append(named);
   const stock = el("td");
   stock.append(stockCell(p));
   const actions = el("td", "actions");
   const edit = el("button", undefined, "Edit");
   const restock = el("button", undefined, "Restock");
   const count = el("button", undefined, "Count");
-  actions.append(edit, " ", restock, " ", count);
+  const photo = el("button", undefined, photos.has(p.id) ? "Photo" : "Add photo");
+  photo.title = "Upload a PNG, JPEG or WebP photo; it is shrunk to 800 px first";
+  actions.append(edit, " ", restock, " ", count, " ", photo);
+  if (photos.has(p.id)) {
+    const removePhoto = el("button", "ghost", "Remove photo");
+    actions.append(" ", removePhoto);
+    removePhoto.addEventListener("click", () =>
+      run(`Removed the photo of ${p.sku}; it shows the generic picture again.`, async () => {
+        const res = await authFetch(`/api/products/${p.id}/image`, { method: "DELETE" });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
+      }),
+    );
+  }
+  photo.addEventListener("click", () => {
+    const picker = el("input");
+    picker.type = "file";
+    picker.accept = "image/png,image/jpeg,image/webp";
+    // On phones this offers the camera as well as the gallery.
+    picker.addEventListener("change", () => {
+      const file = picker.files?.[0];
+      if (!file) return;
+      run(`Photo saved for ${p.sku}.`, async () => {
+        const body = await shrink(file);
+        const res = await authFetch(`/api/products/${p.id}/image`, {
+          method: "PUT",
+          headers: { "content-type": body.type },
+          body,
+        });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
+      });
+    });
+    picker.click();
+  });
   tr.append(
     nameCell,
     el("td", p.hsn ? undefined : "meta", p.hsn ?? "—"),
@@ -168,7 +208,11 @@ async function load() {
   if (search.value.trim()) params.set("q", search.value.trim());
   if (category.value) params.set("category", category.value);
   try {
-    const list = await api<Product[]>(`/api/products?${params}`);
+    const [list, images] = await Promise.all([
+      api<Product[]>(`/api/products?${params}`),
+      api<{ product_id: number; updated_at: string }[]>("/api/product-images").catch(() => []),
+    ]);
+    photos = new Map(images.map((i) => [i.product_id, i.updated_at]));
     const shown = list.filter((p) => {
       const level = stockLevel(p);
       return stockFilter === "all" || level === stockFilter || (stockFilter === "low" && level === "out");
