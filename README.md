@@ -1,0 +1,30 @@
+# Quotient
+
+AI operations copilot for Indian micro and small businesses: enquiry to quote to payment, with owner approval at every step. Built for TechSiege 2026.
+
+## Layout
+
+| Path | Contents | Owner |
+|---|---|---|
+| `crates/server` | axum HTTP API, background scheduler (binary `quotient-server`) | Both |
+| `crates/agent` | Claude API client and tool-use agent loop | P1 |
+| `crates/core` | Data layer: catalog, quotes, orders, approvals, audit log | P2 |
+| `web` | TypeScript + Vite client | Both |
+| `docs` | [plan](docs/plan.md), [task split](docs/TaskSplit.md) | — |
+
+## Run
+
+Requires Rust (stable) and Node with pnpm.
+
+```sh
+cp .env.example .env        # then set ANTHROPIC_API_KEY
+cargo run -p quotient-server   # API on http://localhost:3000
+cd web && pnpm install && pnpm dev   # web on http://localhost:5173, proxies /api to :3000
+```
+
+Check: `curl localhost:3000/api/health` returns `ok`.
+
+## Team
+
+- P1: Vinayak Kamath
+- P2: Kashish R Shetty
