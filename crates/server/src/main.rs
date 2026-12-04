@@ -1,5 +1,5 @@
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Path, Query, State, rejection::JsonRejection},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
@@ -347,6 +347,7 @@ struct PaidBody {
 /// Owner marks the order paid. Body `{}` or `{"reference": "<UTR>"}`; returns the order.
 async fn mark_paid(
     State(db): State<SqlitePool>,
+    tag: Option<Extension<access::ShopTag>>,
     Path(id): Path<i64>,
     body: Result<Json<PaidBody>, JsonRejection>,
 ) -> Result<Json<Order>, ApiError> {
@@ -357,7 +358,8 @@ async fn mark_paid(
         // Also on WhatsApp. Twilio cannot fetch the PDF from this laptop, so the message
         // points to the customer's chat link, where the invoice is attached.
         Ok(msg) => {
-            let text = match invoice_link(&db, msg.customer_id).await {
+            let shop = tag.map(|Extension(t)| t);
+            let text = match invoice_link(&db, msg.customer_id, shop).await {
                 Some(link) => format!("{}\nDownload it from your chat: {link}", msg.text.replace(" is attached.", " is ready.")),
                 None => msg.text.replace(" is attached.", " is in your chat with the shop."),
             };
@@ -369,10 +371,17 @@ async fn mark_paid(
 }
 
 /// The customer's chat link on the public web app, when both exist.
-async fn invoice_link(db: &SqlitePool, customer_id: i64) -> Option<String> {
+async fn invoice_link(db: &SqlitePool, customer_id: i64, shop: Option<access::ShopTag>) -> Option<String> {
     let app = settings::lookup(db, settings::PUBLIC_APP_URL, "PUBLIC_APP_URL").await.ok()??.0;
     let token = quotient_core::customer::get_customer(db, customer_id).await.ok()??.link_token?;
-    Some(format!("{}/chat.html?c={token}", app.trim_end_matches('/')))
+    Some(chat_link(&app, &token, shop))
+}
+
+/// `https://app/chat.html?c=<token>`. With many shops the token carries its shop
+/// (`s3-<hex>`), as on the link the owner shares; a bare token would not find the shop.
+fn chat_link(app: &str, token: &str, shop: Option<access::ShopTag>) -> String {
+    let token = shop.map_or_else(|| token.to_owned(), |t| t.link_token(token));
+    format!("{}/chat.html?c={token}", app.trim_end_matches('/'))
 }
 
 /// Demo metrics. Manual minutes per enquiry from `METRICS_BASELINE_MINUTES` (default 12).
@@ -757,5 +766,14 @@ mod tests {
         let (s, body) = call(&app, "POST", &uri, Some(json!({"decision": "maybe"}))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
         assert!(body["error"].is_string());
+    }
+
+    #[test]
+    fn chat_link_carries_the_shop_in_multi_shop_mode() {
+        assert_eq!(chat_link("https://a.vercel.app/", "abc", None), "https://a.vercel.app/chat.html?c=abc");
+        assert_eq!(
+            chat_link("https://a.vercel.app", "abc", Some(access::ShopTag(3))),
+            "https://a.vercel.app/chat.html?c=s3-abc"
+        );
     }
 }
