@@ -102,6 +102,8 @@ function render(s: Settings) {
   for (const [name, field] of Object.entries(s)) {
     const label = form.querySelector<HTMLSpanElement>(`[data-source="${name}"]`);
     if (label) label.textContent = field.source ? `(from ${field.source})` : "(not set)";
+    // Some settings (shop type) are set elsewhere and have no field on this page.
+    if (!form.querySelector(`input[name="${name}"]`)) continue;
     if (SECRETS.includes(name)) {
       // The server never returns a secret, only its last 4 characters.
       input(name).value = "";
