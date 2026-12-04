@@ -11,6 +11,7 @@ pub mod chat;
 pub mod customer;
 pub mod enquiry;
 pub mod order;
+pub mod pdf;
 pub mod quote;
 
 pub use sqlx::Error as DbError;
