@@ -45,9 +45,15 @@ export function say(text: string, kind: "ok" | "error") {
   flash.className = kind;
 }
 
+const INR = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
+
+/// 453120 paise -> "₹4,531.20" (Indian digit grouping: ₹1,23,456.00).
 export function rupees(paise: unknown): string {
-  const p = typeof paise === "number" ? paise : 0;
-  return `Rs ${(p / 100).toFixed(2)}`;
+  return INR.format((typeof paise === "number" ? paise : 0) / 100);
+}
+
+function badge(text: string, kind: "ok" | "warn" | "info" | "" = "") {
+  return el("span", `badge ${kind}`.trim(), text);
 }
 
 /// Refresh hooks for the other sections, so a decision updates everything at once.
@@ -74,7 +80,9 @@ async function decide(id: number, decision: Record<string, unknown>, done: strin
 function card(a: Approval): HTMLElement {
   const box = el("article", "card");
   const total = (a.payload.quote as Record<string, unknown> | undefined)?.total_paise ?? a.payload.amount_paise;
-  box.append(el("h3", undefined, `${LABELS[a.action_type] ?? a.action_type} #${a.id}${total !== undefined ? ` · ${rupees(total)}` : ""}`));
+  const title = el("h3", undefined, `${LABELS[a.action_type] ?? a.action_type} #${a.id}${total !== undefined ? ` · ${rupees(total)}` : ""} `);
+  if (a.payload.replanned_from !== undefined) title.append(badge("re-planned", "info"));
+  box.append(title);
   box.append(el("div", "meta", `Requested ${a.created_at} UTC`));
   const text = a.payload.customer_message ?? a.payload.summary;
   box.append(el("div", "text", typeof text === "string" ? text : JSON.stringify(a.payload, null, 2)));
@@ -181,9 +189,9 @@ function orderRow(o: Order): HTMLTableRowElement {
   quote.append(link(`/api/quotes/${o.quote_id}/pdf`, `PDF #${o.quote_id}`));
   const pay = el("td");
   if (o.payment_status === "paid") {
-    pay.textContent = `Paid ${o.paid_at ?? ""}`;
+    pay.append(badge("Paid", "ok"), el("span", "meta", ` ${o.paid_at ?? ""}`));
   } else if (o.status === "cancelled") {
-    pay.textContent = "Cancelled";
+    pay.append(badge("Cancelled"));
   } else {
     pay.append(link(`/api/orders/${o.id}/payment-qr.svg`, "UPI QR"), " ");
     const ref = el("input");
@@ -208,7 +216,9 @@ function orderRow(o: Order): HTMLTableRowElement {
     ref.addEventListener("blur", () => (busy = false));
     pay.append(ref, " ", mark);
   }
-  tr.append(td(`#${o.id}`), td(o.customer_name), td(rupees(o.total_paise), "num"), td(o.status), quote, pay);
+  const status = el("td");
+  status.append(badge(o.status, o.status === "confirmed" ? "ok" : o.status === "open" ? "warn" : ""));
+  tr.append(td(`#${o.id}`), td(o.customer_name), td(rupees(o.total_paise), "num"), status, quote, pay);
   return tr;
 }
 
