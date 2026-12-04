@@ -1,0 +1,228 @@
+// Inventory page: products with search and category filter, edit (price, GST, unit,
+// category, name), restock, stock count, add product, and GST for a whole category.
+
+import "./theme.css";
+import { api, el, input, percentToBps, rupees, rupeesToPaise, say } from "./ui";
+
+type Product = {
+  id: number;
+  name: string;
+  sku: string;
+  unit: string;
+  price_paise: number;
+  gst_rate_bps: number;
+  stock_qty: number;
+  category: string;
+};
+
+const LOW_STOCK = 10;
+const flash = document.querySelector<HTMLParagraphElement>("#flash")!;
+const tbody = document.querySelector<HTMLTableSectionElement>("#products")!;
+const search = document.querySelector<HTMLInputElement>("#search")!;
+const category = document.querySelector<HTMLSelectElement>("#category")!;
+const countEl = document.querySelector<HTMLSpanElement>("#count")!;
+const addForm = document.querySelector<HTMLFormElement>("#add")!;
+const gstForm = document.querySelector<HTMLFormElement>("#gst")!;
+
+const ok = (t: string) => say(flash, t, "ok");
+const fail = (t: string) => say(flash, t, "error");
+
+function gstInput(label: string, value = ""): HTMLInputElement {
+  const i = input(label, value);
+  i.setAttribute("list", "gst-slabs");
+  i.inputMode = "decimal";
+  return i;
+}
+
+function stockBadge(p: Product) {
+  const b = el("span", "badge", String(p.stock_qty));
+  if (p.stock_qty === 0) b.classList.add("warn"), (b.textContent = "0 · out");
+  else if (p.stock_qty < LOW_STOCK) b.classList.add("warn"), (b.textContent = `${p.stock_qty} · low`);
+  return b;
+}
+
+async function run(label: string, action: () => Promise<unknown>) {
+  try {
+    await action();
+    ok(label);
+    await load();
+  } catch (e) {
+    fail((e as Error).message);
+  }
+}
+
+/// Replace the row's action cell with a small form; Cancel puts the row back.
+function openForm(cell: HTMLTableCellElement, fields: HTMLElement[], submit: string, onSubmit: () => void) {
+  const form = el("div", "row-form");
+  const go = el("button", "primary", submit);
+  const cancel = el("button", undefined, "Cancel");
+  form.append(...fields, go, cancel);
+  cell.replaceChildren(form);
+  (fields[0] as HTMLInputElement | undefined)?.focus();
+  go.addEventListener("click", onSubmit);
+  cancel.addEventListener("click", () => load());
+}
+
+function row(p: Product): HTMLTableRowElement {
+  const tr = el("tr");
+  const nameCell = el("td");
+  nameCell.append(el("div", undefined, p.name), el("div", "meta", `per ${p.unit}`));
+  const stock = el("td", "num");
+  stock.append(stockBadge(p));
+  const actions = el("td", "actions");
+  const edit = el("button", undefined, "Edit");
+  const restock = el("button", undefined, "Restock");
+  const count = el("button", undefined, "Count");
+  actions.append(edit, " ", restock, " ", count);
+  tr.append(
+    nameCell,
+    el("td", "meta", p.sku),
+    el("td", undefined, p.category),
+    el("td", "num", rupees(p.price_paise)),
+    el("td", "num", `${p.gst_rate_bps / 100}%`),
+    stock,
+    actions,
+  );
+
+  edit.addEventListener("click", () => {
+    tr.classList.add("editing");
+    const name = input("Name", p.name);
+    name.classList.add("wide");
+    const price = input("Price (₹)", (p.price_paise / 100).toFixed(2));
+    price.inputMode = "decimal";
+    const gst = gstInput("GST %", String(p.gst_rate_bps / 100));
+    const unit = input("Unit", p.unit);
+    const cat = input("Category", p.category);
+    openForm(actions, [name, price, gst, unit, cat], "Save", () => {
+      const body: Record<string, unknown> = {};
+      if (name.value.trim() !== p.name) body.name = name.value;
+      const paise = rupeesToPaise(price.value);
+      if (Number.isNaN(paise)) return fail("Price must be a number in rupees.");
+      if (paise !== p.price_paise) body.price_paise = paise;
+      const bps = percentToBps(gst.value);
+      if (Number.isNaN(bps)) return fail("GST must be a percentage, e.g. 18.");
+      if (bps !== p.gst_rate_bps) body.gst_rate_bps = bps;
+      if (unit.value.trim() !== p.unit) body.unit = unit.value;
+      if (cat.value.trim().toLowerCase() !== p.category) body.category = cat.value;
+      if (!Object.keys(body).length) return load();
+      run(`Saved ${p.sku}.`, () => api(`/api/products/${p.id}`, { method: "PATCH", body: JSON.stringify(body) }));
+    });
+  });
+
+  restock.addEventListener("click", () => {
+    tr.classList.add("editing");
+    const qty = input("Quantity received", "", "number");
+    qty.min = "1";
+    const note = input("Note (optional)");
+    note.classList.add("wide");
+    openForm(actions, [qty, note], "Add stock", () => {
+      const n = Number(qty.value);
+      if (!Number.isInteger(n) || n < 1) return fail("Quantity must be a whole number, at least 1.");
+      const body = { qty: n, note: note.value.trim() || undefined };
+      run(`Added ${n} to ${p.sku}.`, () => api(`/api/products/${p.id}/restock`, { method: "POST", body: JSON.stringify(body) }));
+    });
+  });
+
+  count.addEventListener("click", () => {
+    tr.classList.add("editing");
+    const qty = input("Counted stock", String(p.stock_qty), "number");
+    qty.min = "0";
+    const reason = input("Reason (required)");
+    reason.classList.add("wide");
+    openForm(actions, [qty, reason], "Set stock", () => {
+      const n = Number(qty.value);
+      if (!Number.isInteger(n) || n < 0) return fail("Stock must be a whole number, 0 or more.");
+      if (!reason.value.trim()) return fail("Give a reason, e.g. physical count or damaged.");
+      const body = { stock_qty: n, reason: reason.value };
+      run(`Set ${p.sku} stock to ${n}.`, () => api(`/api/products/${p.id}/stock`, { method: "PUT", body: JSON.stringify(body) }));
+    });
+  });
+  return tr;
+}
+
+async function load() {
+  const params = new URLSearchParams();
+  if (search.value.trim()) params.set("q", search.value.trim());
+  if (category.value) params.set("category", category.value);
+  try {
+    const list = await api<Product[]>(`/api/products?${params}`);
+    tbody.replaceChildren(...list.map(row));
+    const out = list.filter((p) => p.stock_qty === 0).length;
+    countEl.textContent = `${list.length} products${out ? `, ${out} out of stock` : ""}`;
+  } catch (e) {
+    fail(`Cannot load products: ${(e as Error).message}`);
+  }
+}
+
+/// Category dropdown from all products (unfiltered).
+async function loadCategories() {
+  const all = await api<Product[]>("/api/products");
+  const cats = [...new Set(all.map((p) => p.category))].sort();
+  const keep = category.value;
+  category.replaceChildren(el("option", undefined, "All categories"), ...cats.map((c) => el("option", undefined, c)));
+  (category.firstChild as HTMLOptionElement).value = "";
+  category.value = cats.includes(keep) ? keep : "";
+}
+
+function buildAddForm() {
+  const name = input("Name");
+  name.classList.add("wide");
+  const sku = input("SKU, e.g. FIT-TAP-050");
+  const unit = input("Unit, e.g. pcs");
+  const price = input("Price (₹)");
+  price.inputMode = "decimal";
+  const gst = gstInput("GST %", "18");
+  const stock = input("Opening stock", "0", "number");
+  const cat = input("Category");
+  const add = el("button", "primary", "Add product");
+  add.type = "submit";
+  addForm.append(name, sku, unit, price, gst, stock, cat, add);
+  addForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const body = {
+      name: name.value,
+      sku: sku.value,
+      unit: unit.value,
+      price_paise: rupeesToPaise(price.value),
+      gst_rate_bps: percentToBps(gst.value),
+      stock_qty: Number(stock.value || 0),
+      category: cat.value,
+    };
+    if (Number.isNaN(body.price_paise) || Number.isNaN(body.gst_rate_bps)) return fail("Price and GST must be numbers.");
+    run(`Added ${sku.value.toUpperCase()}.`, async () => {
+      await api("/api/products", { method: "POST", body: JSON.stringify(body) });
+      addForm.reset();
+      gst.value = "18";
+      stock.value = "0";
+      await loadCategories();
+    });
+  });
+}
+
+function buildGstForm() {
+  const cat = input("Category");
+  const gst = gstInput("GST %");
+  const go = el("button", "primary", "Set GST");
+  go.type = "submit";
+  gstForm.append(cat, gst, go);
+  gstForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const bps = percentToBps(gst.value);
+    if (!cat.value.trim() || Number.isNaN(bps)) return fail("Give a category and a GST percentage.");
+    const path = `/api/categories/${encodeURIComponent(cat.value.trim())}/gst`;
+    run(`GST for ${cat.value.trim().toLowerCase()} set to ${bps / 100}%.`, () =>
+      api(path, { method: "PUT", body: JSON.stringify({ gst_rate_bps: bps }) }),
+    );
+  });
+}
+
+let timer: number | undefined;
+search.addEventListener("input", () => {
+  clearTimeout(timer);
+  timer = window.setTimeout(load, 250);
+});
+category.addEventListener("change", load);
+
+buildAddForm();
+buildGstForm();
+loadCategories().then(load).catch((e) => fail((e as Error).message));
