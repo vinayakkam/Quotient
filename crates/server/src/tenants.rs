@@ -556,8 +556,9 @@ async fn dispatch(State(t): State<Tenants>, mut req: Request) -> Response {
         req.extensions_mut().insert(PublicPath(path.clone()));
         *req.uri_mut() = with_path(req.uri(), &inner);
         id
-    } else if path.starts_with("/api/c/") || path.starts_with("/api/whatsapp/") {
+    } else if path.starts_with("/api/c/") || matches!(path.as_str(), "/api/whatsapp/webhook" | "/api/whatsapp/meta") {
         // Old single-shop links and webhook URLs: say clearly they are not valid here.
+        // The owner's own WhatsApp routes (status, test) go on to the signed-in shop.
         return json_error(StatusCode::NOT_FOUND, "link not found or turned off");
     } else {
         match signed_in(&t, req.headers()).await {
@@ -695,6 +696,15 @@ mod tests {
         assert_eq!((st, list_a.as_array().unwrap().len()), (StatusCode::OK, 10), "demo data in shop A");
         let (_, list_b, _) = call(&s.app, REMOTE, "GET", "/api/customers", Some(&b), None).await;
         assert_eq!(list_b.as_array().unwrap().len(), 0, "shop B sees none of shop A's customers");
+
+        // The settings page's WhatsApp card: the owner's status route reaches the shop;
+        // only the old single-shop webhook URLs are refused.
+        let (st, wa, _) = call(&s.app, REMOTE, "GET", "/api/whatsapp/status", Some(&b), None).await;
+        assert_eq!((st, wa["configured"].clone()), (StatusCode::OK, json!(false)), "{wa}");
+        let (st, _, _) = call(&s.app, REMOTE, "GET", "/api/whatsapp/status", None, None).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+        let (st, _, _) = call(&s.app, REMOTE, "POST", "/api/whatsapp/webhook", None, None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
 
         // Settings work for the signed-in owner even though the request is not local.
         let (st, set, _) = call(&s.app, REMOTE, "GET", "/api/settings", Some(&b), None).await;
