@@ -69,7 +69,6 @@
       .round { width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 999px; display: grid; place-items: center; flex: none; }
       #mic[aria-pressed="true"] { background: var(--strong); color: var(--on-strong); }
       #send { background: var(--strong); color: var(--on-strong); border-color: var(--strong); }
-      .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
       @media (max-width: 768px) {
         form.send select { max-width: 76px; }
@@ -94,7 +93,8 @@
         <button type="button" id="share" title="A new link replaces the customer's old one">Customer link</button>
       </div>
       <p id="share-out" class="meta" hidden></p>
-      <div id="thread" aria-live="polite" aria-label="Messages"></div>
+      <div id="thread" role="log" aria-live="off" aria-label="Messages" tabindex="0"></div>
+      <p id="announce" class="sr-only" aria-live="polite"></p>
       <p id="state" role="status"></p>
       <form class="send">
         <label for="message" class="sr-only">Message</label>

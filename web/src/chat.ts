@@ -194,10 +194,27 @@ async function load(): Promise<Message[] | null> {
   return id ? api<Message[]>(`/api/chat/${id}`) : null;
 }
 
+// The thread is redrawn as a whole, so it is not a live region itself; new messages
+// from the shop are announced here instead, once each.
+const announcer = document.querySelector<HTMLParagraphElement>("#announce")!;
+let lastAnnounced = Number.POSITIVE_INFINITY;
+function announce(messages: Message[]) {
+  const newest = messages.reduce((m, x) => Math.max(m, x.id), 0);
+  if (lastAnnounced !== Number.POSITIVE_INFINITY) {
+    const fresh = messages.filter((m) => m.id > lastAnnounced && m.direction === "out");
+    if (fresh.length) {
+      const last = fresh[fresh.length - 1];
+      announcer.textContent = `New message from the shop: ${quoteIdFrom(last.pdf_url) !== null ? "a quotation. " : ""}${last.text.slice(0, 200)}`;
+    }
+  }
+  lastAnnounced = newest;
+}
+
 async function refresh(force = false) {
   try {
     const messages = await load();
     if (!messages) return;
+    announce(messages);
     lastMessages = messages;
     render(messages, force);
   } catch (err) {
@@ -304,6 +321,7 @@ async function startCustomer() {
     document.querySelector(".chat-head")!.after(install);
   }
   lastMessages = me.messages;
+  announce(me.messages);
   render(me.messages, true);
 }
 
