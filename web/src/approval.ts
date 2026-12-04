@@ -6,6 +6,7 @@ import "./theme.css";
 import "./theme";
 import "./shell";
 import { renderMarkdown } from "./md";
+import { thumb } from "./product-art";
 import { api, el, rupees, say } from "./ui";
 
 type Line = { name: string; sku?: string; qty: number; unit: string; unit_price_paise: number; catalog_price_paise?: number; gst_rate_bps: number; amount_paise: number };
@@ -90,10 +91,14 @@ function quoteTable(q: Quote) {
   for (const l of q.lines) {
     const tr = el("tr");
     const name = el("td");
-    name.append(el("div", "", l.name));
-    if (l.sku) name.append(el("div", "meta", `SKU ${l.sku}`));
+    const product = el("div", "product");
+    const text = el("div", "product-name");
+    text.append(el("div", "", l.name));
+    if (l.sku) text.append(el("div", "meta", `SKU ${l.sku}`));
+    product.append(thumb({ id: 0, name: l.name, category: "" }, null, 36), text);
+    name.append(product);
     if (l.catalog_price_paise !== undefined && l.catalog_price_paise !== l.unit_price_paise) {
-      name.append(el("div", "meta", `Catalog price ${rupees(l.catalog_price_paise)}`));
+      text.append(el("div", "meta", `Catalog price ${rupees(l.catalog_price_paise)}`));
     }
     tr.append(
       name,
