@@ -64,7 +64,12 @@ pub enum Outcome {
         approval_id: i64,
     },
     /// The agent finished without creating a quote (nothing matched the catalog).
-    NoQuote { summary: String },
+    NoQuote {
+        summary: String,
+        /// The agent found matching products but quoted none (out of stock, or no safe
+        /// substitute), as opposed to nothing in the catalogue matching.
+        in_catalogue: bool,
+    },
 }
 
 /// What happens after the owner decided on a quote approval.
@@ -259,7 +264,16 @@ async fn draft_quote_timed(
         }
         None => {
             enquiry::update_enquiry(pool, enquiry_id, "failed", None).await?;
-            Outcome::NoQuote { summary: run.reply }
+            let in_catalogue = run.tool_calls.iter().any(|(name, _, result)| {
+                name == "search_products"
+                    && result
+                        .as_ref()
+                        .is_ok_and(|r| r.as_array().is_some_and(|a| !a.is_empty()))
+            });
+            Outcome::NoQuote {
+                summary: run.reply,
+                in_catalogue,
+            }
         }
     })
 }

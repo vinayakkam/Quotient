@@ -135,7 +135,7 @@ async fn retry(
         Outcome::Quoted { approval_id, .. } => {
             json!({ "state": "awaiting_approval", "approval_id": approval_id })
         }
-        Outcome::NoQuote { summary } => json!({ "state": "no_match", "summary": summary }),
+        Outcome::NoQuote { summary, .. } => json!({ "state": "no_match", "summary": summary }),
     }))
 }
 
