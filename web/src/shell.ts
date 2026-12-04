@@ -1,0 +1,204 @@
+// App shell (docs/ui.md §1): sidebar on desktop, bottom tab bar on phones, top bar with
+// search, notifications and theme toggle. Importing this module replaces the page's old
+// <nav aria-label="Pages"> and moves the page content into <main>.
+//
+// Slots other tasks fill in: #global-search (P2/T26), #notify-count (P1/T31).
+
+import "./shell.css";
+import { cycleTheme, savedTheme, type Theme } from "./theme";
+
+type Link = { label: string; href: string; icon: keyof typeof ICONS };
+
+// Line icons, 24x24 grid, drawn with currentColor.
+const ICONS = {
+  home: "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
+  approvals: "M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9",
+  chat: "M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12z",
+  orders: "M6 2h12l2 4v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6zM4 6h16M9 10a3 3 0 0 0 6 0",
+  inventory: "M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8",
+  metrics: "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  audit: "M12 8v4l3 2M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5",
+  database: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+  settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15.1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 9 4.6V4.5a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  bell: "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0",
+  search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  sun: "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4",
+  moon: "M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z",
+  system: "M3 4h18v12H3zM8 20h8M12 16v4",
+} as const;
+
+const GROUPS: { title: string; links: Link[] }[] = [
+  {
+    title: "Main",
+    links: [
+      { label: "Dashboard", href: "/owner.html", icon: "home" },
+      { label: "Approvals", href: "/owner.html#approvals-h", icon: "approvals" },
+      { label: "Orders", href: "/owner.html#orders-h", icon: "orders" },
+      { label: "Chat", href: "/chat.html", icon: "chat" },
+      { label: "Inventory", href: "/inventory.html", icon: "inventory" },
+    ],
+  },
+  {
+    title: "Insights",
+    links: [
+      { label: "Metrics", href: "/owner.html#metrics-h", icon: "metrics" },
+      { label: "Audit log", href: "/owner.html#audit-h", icon: "audit" },
+    ],
+  },
+  {
+    title: "System",
+    links: [
+      { label: "Database", href: "/database.html", icon: "database" },
+      { label: "Settings", href: "/", icon: "settings" },
+    ],
+  },
+];
+
+// Phone tab bar: four main pages, the rest under More.
+const TABS = ["Dashboard", "Approvals", "Chat", "Orders"];
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+export function icon(name: keyof typeof ICONS): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "20");
+  svg.setAttribute("height", "20");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+
+function make<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function normalPath(p: string) {
+  return p === "/index.html" ? "/" : p;
+}
+
+/// Only page links (no #section) count as the current page.
+function isCurrent(link: Link) {
+  return !link.href.includes("#") && normalPath(location.pathname) === link.href;
+}
+
+function navLink(link: Link, cls: string) {
+  const a = make("a", cls);
+  a.href = link.href;
+  a.append(icon(link.icon), make("span", "", link.label));
+  if (isCurrent(link)) a.setAttribute("aria-current", "page");
+  return a;
+}
+
+const THEME_LABEL: Record<Theme, string> = {
+  system: "Theme: system",
+  light: "Theme: light",
+  dark: "Theme: dark",
+};
+const THEME_ICON: Record<Theme, keyof typeof ICONS> = { system: "system", light: "sun", dark: "moon" };
+
+function themeButton() {
+  const b = make("button", "icon-button");
+  b.type = "button";
+  const show = (t: Theme) => {
+    b.replaceChildren(icon(THEME_ICON[t]));
+    b.setAttribute("aria-label", `${THEME_LABEL[t]}. Change theme`);
+    b.title = THEME_LABEL[t];
+  };
+  show(savedTheme());
+  b.addEventListener("click", () => show(cycleTheme()));
+  return b;
+}
+
+function topBar() {
+  const bar = make("header", "topbar");
+  const brand = make("a", "brand");
+  brand.href = "/owner.html";
+  brand.append(make("span", "brand-mark", "Q"), make("span", "brand-name", "Quotient"));
+
+  const search = make("label", "search");
+  const input = make("input");
+  input.id = "global-search";
+  input.type = "search";
+  input.placeholder = "Search enquiries, orders, customers or products";
+  input.setAttribute("aria-label", "Search");
+  search.append(icon("search"), input);
+
+  const bell = make("a", "icon-button bell");
+  bell.href = "/owner.html#approvals-h";
+  bell.setAttribute("aria-label", "Pending approvals");
+  const count = make("span", "count");
+  count.id = "notify-count";
+  count.hidden = true;
+  bell.append(icon("bell"), count);
+
+  bar.append(brand, search, bell, themeButton());
+  return bar;
+}
+
+function sidebar() {
+  const side = make("nav", "sidebar");
+  side.setAttribute("aria-label", "Main");
+  for (const g of GROUPS) {
+    side.append(make("p", "group", g.title));
+    for (const l of g.links) side.append(navLink(l, "side-link"));
+  }
+  return side;
+}
+
+function tabBar() {
+  const all = GROUPS.flatMap((g) => g.links);
+  const bar = make("nav", "tabbar");
+  bar.setAttribute("aria-label", "Main");
+  for (const name of TABS) bar.append(navLink(all.find((l) => l.label === name)!, "tab"));
+
+  const more = make("details", "more");
+  const summary = make("summary", "tab");
+  summary.append(icon("more"), make("span", "", "More"));
+  const sheet = make("div", "sheet");
+  for (const l of all.filter((l) => !TABS.includes(l.label))) sheet.append(navLink(l, "side-link"));
+  more.append(summary, sheet);
+  if (all.some((l) => !TABS.includes(l.label) && isCurrent(l))) summary.setAttribute("aria-current", "page");
+  bar.append(more);
+  return bar;
+}
+
+function mount() {
+  const body = document.body;
+  body.querySelector('nav[aria-label="Pages"]')?.remove();
+  const main = make("main", "content");
+  main.id = "content";
+  for (const node of [...body.childNodes]) {
+    if (node instanceof HTMLScriptElement) continue;
+    main.append(node);
+  }
+  const skip = make("a", "skip", "Skip to content");
+  skip.href = "#content";
+  const frame = make("div", "frame");
+  frame.append(sidebar(), main);
+  body.prepend(skip, topBar(), frame, tabBar());
+  body.classList.add("has-shell");
+}
+
+/// Shows the pending-approval count in the top bar (P1/T31 keeps it current).
+export function setNotifyCount(n: number) {
+  const c = document.querySelector<HTMLSpanElement>("#notify-count");
+  if (!c) return;
+  c.hidden = n <= 0;
+  c.textContent = n > 99 ? "99+" : String(n);
+  c.parentElement?.setAttribute("aria-label", `Pending approvals: ${n}`);
+}
+
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount);
+else mount();
