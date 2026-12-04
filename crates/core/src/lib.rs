@@ -19,13 +19,16 @@ pub async fn connect(url: &str) -> Result<SqlitePool, DbError> {
     Ok(pool)
 }
 
-/// Load the demo catalog, customers and enquiries. No-op unless `products` is empty.
-/// Returns whether seed data was inserted.
+/// Load the demo catalog, customers and enquiries. No-op unless both `products` and
+/// `customers` are empty (enquiries need customers, so they are covered too), so seeding
+/// never collides with real rows. Returns whether seed data was inserted.
 pub async fn seed(pool: &SqlitePool) -> Result<bool, DbError> {
     let mut tx = pool.begin().await?;
-    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM products")
-        .fetch_one(&mut *tx)
-        .await?;
+    let (count,): (i64,) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM products) + (SELECT COUNT(*) FROM customers)",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     if count > 0 {
         return Ok(false);
     }
@@ -95,5 +98,24 @@ mod tests {
         assert_eq!(count("SELECT COUNT(*) FROM enquiries").await, 6);
         // Out-of-stock items exist for the substitute scenario.
         assert!(count("SELECT COUNT(*) FROM products WHERE stock_qty = 0").await >= 3);
+    }
+
+    #[tokio::test]
+    async fn seed_skips_when_customers_exist_without_products() {
+        let path = std::env::temp_dir().join(format!("quotient-seed-cust-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let pool = connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        // Same id and phone as seed customer 1: seeding would hit UNIQUE constraints.
+        sqlx::query("INSERT INTO customers (id, name, phone) VALUES (1, 'Real', '+919820011001')")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert!(!seed(&pool).await.unwrap());
+        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM customers")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
     }
 }
