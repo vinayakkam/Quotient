@@ -8,6 +8,7 @@ use axum::{
 use quotient_core::{
     SqlitePool,
     approval::{self, Approval, ApprovalError, Decision},
+    order::OrderError,
 };
 use serde_json::json;
 
@@ -63,12 +64,13 @@ impl From<ApprovalError> for ApiError {
     fn from(e: ApprovalError) -> Self {
         let code = match &e {
             ApprovalError::NotFound(_) => StatusCode::NOT_FOUND,
-            ApprovalError::AlreadyDecided { .. } => StatusCode::CONFLICT,
             ApprovalError::Invalid(_) => StatusCode::BAD_REQUEST,
-            ApprovalError::Db(_) => {
+            ApprovalError::Order(OrderError::Db(_)) | ApprovalError::Db(_) => {
                 tracing::error!("database error: {e}");
                 return ApiError(StatusCode::INTERNAL_SERVER_ERROR, "database error".into());
             }
+            // Short stock, closed quote, existing order: the approval stays pending.
+            ApprovalError::AlreadyDecided { .. } | ApprovalError::Order(_) => StatusCode::CONFLICT,
         };
         ApiError(code, e.to_string())
     }
@@ -106,6 +108,7 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
     use quotient_core::approval::{ActionType, request_approval};
+    use quotient_core::quote::{LineInput, create_quote};
     use serde_json::Value;
     use tower::ServiceExt;
 
@@ -127,9 +130,23 @@ mod tests {
         let path = std::env::temp_dir().join(format!("quotient-api-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let db = quotient_core::connect(&format!("sqlite://{}", path.display())).await.unwrap();
-        let a = request_approval(&db, ActionType::SendQuote, &json!({"quote_id": 1})).await.unwrap();
+        quotient_core::seed(&db).await.unwrap();
+        // 4 of product 14 (10 in stock) fits; 11 does not.
+        let line = |qty| LineInput { product_id: 14, qty, unit_price_paise: None };
+        let fits = create_quote(&db, 1, &[line(4)]).await.unwrap().id;
+        let short = create_quote(&db, 1, &[line(11)]).await.unwrap().id;
+        let a = request_approval(&db, ActionType::SendQuote, &json!({ "quote_id": fits })).await.unwrap();
         let b = request_approval(&db, ActionType::Discount, &json!({"pct": 10})).await.unwrap();
+        let c = request_approval(&db, ActionType::SendQuote, &json!({ "quote_id": short })).await.unwrap();
         let app = app(db);
+
+        // Approving a quote without enough stock: 409, approval still pending.
+        let uri = format!("/api/approvals/{}/decision", c.id);
+        let (s, body) = call(&app, "POST", &uri, Some(json!({"decision": "approve"}))).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        assert!(body["error"].as_str().unwrap().contains("not enough stock"));
+        let (_, body) = call(&app, "POST", &uri, Some(json!({"decision": "reject", "reason": "short"}))).await;
+        assert_eq!(body["status"], json!("rejected"));
 
         let (s, list) = call(&app, "GET", "/api/approvals", None).await;
         assert_eq!(s, StatusCode::OK);

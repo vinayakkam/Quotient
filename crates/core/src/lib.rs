@@ -7,6 +7,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 pub mod approval;
 pub mod catalog;
 pub mod enquiry;
+pub mod order;
 pub mod quote;
 
 pub use sqlx::Error as DbError;

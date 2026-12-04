@@ -6,6 +6,7 @@ use serde_json::Value;
 use sqlx::sqlite::SqlitePool;
 
 use crate::DbError;
+use crate::order::{self, OrderError};
 
 /// Actions that always need the owner. Matches the CHECK in `schema.sql`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +65,9 @@ pub enum ApprovalError {
     AlreadyDecided { id: i64, status: String },
     #[error("{0}")]
     Invalid(&'static str),
+    /// Approving a quote could not reserve its stock; the approval stays pending.
+    #[error(transparent)]
+    Order(#[from] OrderError),
     #[error(transparent)]
     Db(#[from] DbError),
 }
@@ -144,6 +148,7 @@ pub async fn get_approval(pool: &SqlitePool, id: i64) -> Result<Option<Approval>
 
 /// Record the owner's decision. Only a `pending` approval can be decided, once; the
 /// status check and the update are one statement, so two clicks cannot both win.
+/// Approving a `send_quote` also reserves stock and creates the order (`order::reserve_stock`).
 pub async fn decide(
     pool: &SqlitePool,
     id: i64,
@@ -167,6 +172,7 @@ pub async fn decide(
         }
     };
 
+    let mut tx = pool.begin().await?;
     let row: Option<Row> = sqlx::query_as(concat!(
         "UPDATE approvals
          SET status = ?, payload_json = COALESCE(?, payload_json), owner_note = ?,
@@ -179,18 +185,33 @@ pub async fn decide(
     .bind(payload)
     .bind(note)
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
 
     match row {
-        Some(r) => Ok(r.into()),
-        None => match get_approval(pool, id).await? {
-            Some(a) => Err(ApprovalError::AlreadyDecided {
-                id,
-                status: a.status,
-            }),
-            None => Err(ApprovalError::NotFound(id)),
-        },
+        Some(r) => {
+            let a: Approval = r.into();
+            // Approving a quote reserves its stock and opens the order in the same
+            // transaction: if stock is short, nothing changes and it stays pending.
+            if a.status == "approved" && a.action_type == "send_quote" {
+                let quote_id = a.payload["quote_id"]
+                    .as_i64()
+                    .ok_or(ApprovalError::Invalid("send_quote payload has no quote_id"))?;
+                order::reserve_stock(&mut tx, quote_id).await?;
+            }
+            tx.commit().await?;
+            Ok(a)
+        }
+        None => {
+            tx.rollback().await?;
+            match get_approval(pool, id).await? {
+                Some(a) => Err(ApprovalError::AlreadyDecided {
+                    id,
+                    status: a.status,
+                }),
+                None => Err(ApprovalError::NotFound(id)),
+            }
+        }
     }
 }
 
@@ -203,15 +224,24 @@ mod tests {
     async fn db(name: &str) -> SqlitePool {
         let path = std::env::temp_dir().join(format!("quotient-{name}-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        connect(&format!("sqlite://{}", path.display()))
+        let pool = connect(&format!("sqlite://{}", path.display()))
             .await
-            .unwrap()
+            .unwrap();
+        crate::seed(&pool).await.unwrap();
+        pool
+    }
+
+    /// A draft quote for seed enquiry 1: `qty` of product 14 (10 in stock).
+    async fn quote_id(pool: &SqlitePool, qty: i64) -> i64 {
+        let line = crate::quote::LineInput { product_id: 14, qty, unit_price_paise: None };
+        crate::quote::create_quote(pool, 1, &[line]).await.unwrap().id
     }
 
     #[tokio::test]
     async fn approve_edit_reject_and_pending_list() {
         let pool = db("approval-flow").await;
-        let a = request_approval(&pool, ActionType::SendQuote, &json!({"quote_id": 1}))
+        let q = quote_id(&pool, 4).await;
+        let a = request_approval(&pool, ActionType::SendQuote, &json!({ "quote_id": q }))
             .await
             .unwrap();
         let b = request_approval(&pool, ActionType::Discount, &json!({"pct": 10}))
@@ -232,6 +262,14 @@ mod tests {
             .unwrap();
         assert_eq!(a.status, "approved");
         assert!(a.decided_at.is_some());
+        // Approving the quote reserved its stock and opened the order.
+        assert_eq!(crate::catalog::check_stock(&pool, 14).await.unwrap(), Some(6));
+        let (order_status,): (String,) = sqlx::query_as("SELECT status FROM orders WHERE quote_id = ?")
+            .bind(q)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(order_status, "open");
 
         let b = decide(
             &pool,
@@ -264,6 +302,33 @@ mod tests {
         );
 
         assert!(list_pending(&pool).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn approving_quote_without_stock_stays_pending() {
+        let pool = db("approval-short").await;
+        let q = quote_id(&pool, 11).await; // 11 > 10 in stock
+        let a = request_approval(&pool, ActionType::SendQuote, &json!({ "quote_id": q }))
+            .await
+            .unwrap();
+        let err = decide(&pool, a.id, Decision::Approve { note: None }).await;
+        assert!(matches!(
+            err,
+            Err(ApprovalError::Order(OrderError::InsufficientStock { available: 10, .. }))
+        ));
+        assert_eq!(get_approval(&pool, a.id).await.unwrap().unwrap().status, "pending");
+        assert_eq!(crate::catalog::check_stock(&pool, 14).await.unwrap(), Some(10));
+        // The owner can still reject it.
+        decide(&pool, a.id, Decision::Reject { reason: "out of stock".into() })
+            .await
+            .unwrap();
+
+        let b = request_approval(&pool, ActionType::SendQuote, &json!({}))
+            .await
+            .unwrap();
+        let err = decide(&pool, b.id, Decision::Approve { note: None }).await;
+        assert!(matches!(err, Err(ApprovalError::Invalid(_))));
+        assert_eq!(get_approval(&pool, b.id).await.unwrap().unwrap().status, "pending");
     }
 
     #[tokio::test]
