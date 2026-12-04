@@ -11,6 +11,7 @@ export default defineConfig({
         owner: resolve(__dirname, "owner.html"),
         dashboard: resolve(__dirname, "dashboard.html"),
         approvals: resolve(__dirname, "approvals.html"),
+        enquiries: resolve(__dirname, "enquiries.html"),
         approval: resolve(__dirname, "approval.html"),
         editQuote: resolve(__dirname, "edit-quote.html"),
         catalog: resolve(__dirname, "catalog.html"),

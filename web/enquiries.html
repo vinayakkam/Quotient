@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Styles load from the HTML, so a page stays readable even if a script fails. -->
+    <link rel="stylesheet" href="/src/theme.css" />
+    <link rel="stylesheet" href="/src/shell.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Quotient" />
+    <title>Enquiries · Quotient</title>
+    <style>
+      .tabs { overflow-x: auto; }
+      .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--space-4); margin-top: var(--space-3); align-items: start; }
+      @media (max-width: 900px) {
+        .split { grid-template-columns: 1fr; }
+        .split.has-detail #list-wrap { display: none; }
+      }
+      .split:not(.has-detail) #detail { display: none; }
+      .row-card { display: block; width: 100%; text-align: left; border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-2); background: var(--bg); font-weight: 400; }
+      .row-card[aria-current="true"] { border-color: var(--text); border-width: 2px; }
+      .row-card .top { display: flex; justify-content: space-between; gap: var(--space-2); }
+      .row-card .who { font-weight: 700; }
+      .row-card .text { color: var(--muted); font-size: 14px; margin-top: var(--space-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #detail { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); position: sticky; top: var(--space-4); }
+      #detail h2 { margin-top: 0; }
+      .message { white-space: pre-wrap; background: var(--surface); padding: var(--space-3); border-radius: var(--radius); }
+      .timeline { list-style: none; padding: 0; margin: 0; }
+      .timeline li { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+      .empty { color: var(--muted); }
+      #flash { min-height: 1.5em; }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Pages"><a href="/dashboard.html">Dashboard</a><a href="/approvals.html">Approvals</a><a href="/enquiries.html" aria-current="page">Enquiries</a><a href="/catalog.html">Catalog</a><a href="/">Settings</a></nav>
+    <h1>Enquiries</h1>
+    <p class="meta">Every customer request and what the assistant did with it.</p>
+    <p id="flash" role="status"></p>
+
+    <div class="tabs" role="tablist" aria-label="Enquiry status">
+      <button type="button" role="tab" data-status="" aria-selected="true">All</button>
+      <button type="button" role="tab" data-status="failed" aria-selected="false">Needs you</button>
+      <button type="button" role="tab" data-status="clarifying" aria-selected="false">Asking customer</button>
+      <button type="button" role="tab" data-status="quoted" aria-selected="false">Quoted</button>
+      <button type="button" role="tab" data-status="closed" aria-selected="false">Closed</button>
+    </div>
+
+    <div class="split" id="split">
+      <div id="list-wrap">
+        <p id="count" class="meta" role="status"></p>
+        <div id="list"></div>
+      </div>
+      <section id="detail" aria-live="polite" aria-labelledby="detail-h"></section>
+    </div>
+
+    <script type="module" src="/src/enquiries.ts"></script>
+  </body>
+</html>
