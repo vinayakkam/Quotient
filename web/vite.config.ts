@@ -19,6 +19,7 @@ export default defineConfig({
         catalog: resolve(__dirname, "catalog.html"),
         database: resolve(__dirname, "database.html"),
         metrics: resolve(__dirname, "metrics.html"),
+        audit: resolve(__dirname, "audit.html"),
       },
     },
   },
