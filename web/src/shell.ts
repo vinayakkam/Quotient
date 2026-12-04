@@ -37,7 +37,7 @@ const GROUPS: { title: string; links: Link[] }[] = [
   {
     title: "Main",
     links: [
-      { label: "Dashboard", href: "/owner.html", icon: "home" },
+      { label: "Dashboard", href: "/dashboard.html", icon: "home" },
       { label: "Approvals", href: "/owner.html#approvals-h", icon: "approvals" },
       { label: "Orders", href: "/owner.html#orders-h", icon: "orders" },
       { label: "Chat", href: "/chat.html", icon: "chat" },
@@ -134,7 +134,7 @@ function themeButton() {
 function topBar() {
   const bar = make("header", "topbar");
   const brand = make("a", "brand");
-  brand.href = "/owner.html";
+  brand.href = "/dashboard.html";
   brand.append(make("span", "brand-mark", "Q"), make("span", "brand-name", "Quotient"));
 
   const search = make("label", "search");

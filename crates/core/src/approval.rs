@@ -152,6 +152,43 @@ pub async fn list_pending(pool: &SqlitePool) -> Result<Vec<Approval>, DbError> {
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
+/// A pending approval with the name of the customer it is for.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PendingApproval {
+    #[serde(flatten)]
+    pub approval: Approval,
+    pub customer: Option<String>,
+}
+
+/// The customer an approval's payload is about: named directly, or found through its
+/// enquiry, or through its order's quote.
+async fn payload_customer(pool: &SqlitePool, payload: &Value) -> Result<Option<String>, DbError> {
+    let row: Option<(Option<String>,)> = sqlx::query_as(
+        "SELECT COALESCE(
+            (SELECT name FROM customers WHERE id = ?1),
+            (SELECT c.name FROM enquiries e JOIN customers c ON c.id = e.customer_id WHERE e.id = ?2),
+            (SELECT c.name FROM orders o JOIN quotes q ON q.id = o.quote_id
+               JOIN enquiries e ON e.id = q.enquiry_id JOIN customers c ON c.id = e.customer_id
+             WHERE o.id = ?3))",
+    )
+    .bind(payload["customer_id"].as_i64())
+    .bind(payload["enquiry_id"].as_i64())
+    .bind(payload["order_id"].as_i64())
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(|(n,)| n))
+}
+
+/// `list_pending` with each approval's customer, for the dashboard and approvals list.
+pub async fn list_pending_with_customer(pool: &SqlitePool) -> Result<Vec<PendingApproval>, DbError> {
+    let mut out = Vec::new();
+    for approval in list_pending(pool).await? {
+        let customer = payload_customer(pool, &approval.payload).await?;
+        out.push(PendingApproval { approval, customer });
+    }
+    Ok(out)
+}
+
 pub async fn get_approval(pool: &SqlitePool, id: i64) -> Result<Option<Approval>, DbError> {
     let row: Option<Row> = sqlx::query_as(concat!(
         "SELECT ",
@@ -520,5 +557,20 @@ mod tests {
             edited.payload,
             json!({"enquiry_id": 1, "quote_id": 2, "lines": [{"product_id": 1, "qty": 3, "unit_price_paise": 100}]})
         );
+    }
+
+    #[tokio::test]
+    async fn pending_approvals_name_their_customer() {
+        let pool = db("approval-customer").await;
+        // Through the enquiry (seed enquiry 4: Shree Ganesh Builders), directly, and unknown.
+        request_approval(&pool, ActionType::SendQuote, &json!({ "enquiry_id": 4 })).await.unwrap();
+        request_approval(&pool, ActionType::Reminder, &json!({ "customer_id": 5 })).await.unwrap();
+        request_approval(&pool, ActionType::Discount, &json!({})).await.unwrap();
+        let list = list_pending_with_customer(&pool).await.unwrap();
+        let names: Vec<_> = list.iter().map(|p| p.customer.as_deref()).collect();
+        assert_eq!(names, [Some("Shree Ganesh Builders"), Some("Fatima Shaikh"), None]);
+        // Serialized flat: the approval's own fields plus `customer`.
+        let v = serde_json::to_value(&list[0]).unwrap();
+        assert_eq!((v["action_type"].clone(), v["customer"].clone()), (json!("send_quote"), json!("Shree Ganesh Builders")));
     }
 }

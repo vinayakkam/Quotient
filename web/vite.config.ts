@@ -9,6 +9,7 @@ export default defineConfig({
         main: resolve(__dirname, "index.html"),
         chat: resolve(__dirname, "chat.html"),
         owner: resolve(__dirname, "owner.html"),
+        dashboard: resolve(__dirname, "dashboard.html"),
         approval: resolve(__dirname, "approval.html"),
         editQuote: resolve(__dirname, "edit-quote.html"),
         catalog: resolve(__dirname, "catalog.html"),
