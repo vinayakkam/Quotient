@@ -16,6 +16,7 @@ use quotient_core::{
 use serde_json::json;
 
 mod chat;
+mod enquiries;
 mod settings_api;
 mod scheduler;
 
@@ -50,6 +51,7 @@ async fn main() {
     let app = app(db.clone())
         .merge(payment_router(db.clone(), None))
         .merge(settings_api::router(db.clone()))
+        .merge(enquiries::router(db.clone(), None))
         .merge(chat::router(db, None));
     // Peer addresses let /api/settings refuse requests from other machines.
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
