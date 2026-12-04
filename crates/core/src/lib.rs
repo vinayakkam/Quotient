@@ -20,6 +20,7 @@ pub mod metrics;
 pub mod order;
 pub mod payment;
 pub mod pdf;
+pub mod product_image;
 pub mod quote;
 pub mod search;
 pub mod settings;
@@ -128,6 +129,7 @@ mod tests {
                 "enquiries",
                 "followups",
                 "orders",
+                "product_images",
                 "products",
                 "quotes",
                 "settings"
