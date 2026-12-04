@@ -36,6 +36,8 @@ The five demo scenarios from the plan run end to end through the API, with the m
 cargo test -p quotient-server e2e
 ```
 
+`GET /api/dashboard` gives the dashboard cards for the shop's day (IST unless `?tz_offset_minutes=`): enquiries, quotes sent, orders paid (with amount) and time saved per enquiry, each with yesterday's figure and the percent change, plus pending approvals.
+
 `GET /api/metrics` shows the demo numbers: time per enquiry and minutes saved against a manual baseline (`METRICS_BASELINE_MINUTES`, default 12), actions done automatically against those the owner approved, errors recovered, and orders and revenue.
 
 Try the agent from the command line (needs `GROQ_API_KEY`; uses the demo data):
