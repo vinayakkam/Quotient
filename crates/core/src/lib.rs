@@ -2,12 +2,13 @@
 
 use std::str::FromStr;
 
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
 pub mod catalog;
 pub mod quote;
 
 pub use sqlx::Error as DbError;
+pub use sqlx::sqlite::SqlitePool;
 
 const SCHEMA: &str = include_str!("../schema.sql");
 const SEED: &str = include_str!("../seed.sql");
@@ -27,11 +28,10 @@ pub async fn connect(url: &str) -> Result<SqlitePool, DbError> {
 /// never collides with real rows. Returns whether seed data was inserted.
 pub async fn seed(pool: &SqlitePool) -> Result<bool, DbError> {
     let mut tx = pool.begin().await?;
-    let (count,): (i64,) = sqlx::query_as(
-        "SELECT (SELECT COUNT(*) FROM products) + (SELECT COUNT(*) FROM customers)",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
+    let (count,): (i64,) =
+        sqlx::query_as("SELECT (SELECT COUNT(*) FROM products) + (SELECT COUNT(*) FROM customers)")
+            .fetch_one(&mut *tx)
+            .await?;
     if count > 0 {
         return Ok(false);
     }
@@ -49,7 +49,9 @@ mod tests {
         // File DB, not :memory: — each pooled connection would get its own empty memory DB.
         let path = std::env::temp_dir().join(format!("quotient-test-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let pool = connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        let pool = connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
         // Idempotent: second run must not fail.
         sqlx::raw_sql(SCHEMA).execute(&pool).await.unwrap();
 
@@ -62,8 +64,14 @@ mod tests {
         assert_eq!(
             names,
             [
-                "approvals", "audit_log", "customers", "enquiries", "followups", "orders",
-                "products", "quotes"
+                "approvals",
+                "audit_log",
+                "customers",
+                "enquiries",
+                "followups",
+                "orders",
+                "products",
+                "quotes"
             ]
         );
 
@@ -87,14 +95,22 @@ mod tests {
     async fn seed_loads_once_with_demo_hooks() {
         let path = std::env::temp_dir().join(format!("quotient-seed-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let pool = connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        let pool = connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
 
         assert!(seed(&pool).await.unwrap());
         assert!(!seed(&pool).await.unwrap(), "second seed must be a no-op");
 
         let count = |sql: &'static str| {
             let pool = pool.clone();
-            async move { sqlx::query_as::<_, (i64,)>(sql).fetch_one(&pool).await.unwrap().0 }
+            async move {
+                sqlx::query_as::<_, (i64,)>(sql)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+                    .0
+            }
         };
         assert_eq!(count("SELECT COUNT(*) FROM products").await, 30);
         assert_eq!(count("SELECT COUNT(*) FROM customers").await, 10);
@@ -105,9 +121,12 @@ mod tests {
 
     #[tokio::test]
     async fn seed_skips_when_customers_exist_without_products() {
-        let path = std::env::temp_dir().join(format!("quotient-seed-cust-{}.db", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("quotient-seed-cust-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let pool = connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        let pool = connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
         // Same id and phone as seed customer 1: seeding would hit UNIQUE constraints.
         sqlx::query("INSERT INTO customers (id, name, phone) VALUES (1, 'Real', '+919820011001')")
             .execute(&pool)
