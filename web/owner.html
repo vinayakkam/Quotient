@@ -5,35 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Quotient owner</title>
     <style>
-      * { box-sizing: border-box; }
-      /* Light only for now: without this, a dark browser theme paints dark text on dark. */
-      :root { color-scheme: light; }
-      body { font-family: system-ui, sans-serif; max-width: 960px; margin: 0 auto; padding: 16px; color: #1a1a1a; background: #ffffff; }
-      nav a { margin-right: 16px; }
       section { margin-top: 32px; }
-      .card { border: 1px solid #d9d9d9; border-radius: 8px; padding: 12px; margin: 12px 0; }
       .card h3 { margin: 0 0 4px; font-size: 16px; }
-      .meta { font-size: 13px; color: #595959; }
-      .text { white-space: pre-wrap; background: #f7f7f7; padding: 8px; border-radius: 6px; margin: 8px 0; }
+      .text { white-space: pre-wrap; background: var(--surface); padding: 8px; border-radius: 6px; margin: 8px 0; }
       .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
-      button { font-size: 15px; padding: 6px 14px; cursor: pointer; }
-      input, textarea { font-size: 15px; padding: 6px; }
       textarea { width: 100%; min-height: 160px; font-family: ui-monospace, monospace; }
-      .error { color: #bd0a0a; }
-      .ok { color: #067429; }
       #flash { min-height: 1.5em; }
       .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
-      .tile { border: 1px solid #d9d9d9; border-radius: 8px; padding: 12px; }
+      .tile { border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
       .tile .value { font-size: 24px; font-weight: 700; }
-      .tile .label { font-size: 13px; color: #595959; }
-      table { width: 100%; border-collapse: collapse; font-size: 14px; }
-      th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e7e7e7; vertical-align: top; }
+      .tile .label { font-size: 13px; color: var(--muted); }
       td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-      td.details { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; max-width: 420px; }
+      pre.details { font-size: 12px; white-space: pre-wrap; word-break: break-all; background: var(--surface); padding: 8px; border-radius: 6px; margin: 4px 0 0; }
+      .table-wrap { overflow-x: auto; }
     </style>
   </head>
   <body>
-    <nav><a href="/">Settings</a><a href="/chat.html">Customer chat</a><a href="/owner.html">Owner</a></nav>
+    <nav aria-label="Pages"><a href="/">Settings</a><a href="/chat.html">Customer chat</a><a href="/owner.html" aria-current="page">Owner</a></nav>
     <h1>Owner</h1>
     <p id="flash" role="status"></p>
 
@@ -63,7 +51,7 @@
       <p class="meta">Every customer message, agent step and owner decision, newest first.</p>
       <table>
         <thead>
-          <tr><th scope="col">Time (UTC)</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Details</th></tr>
+          <tr><th scope="col">Time (UTC)</th><th scope="col">Who</th><th scope="col">What happened</th></tr>
         </thead>
         <tbody id="audit"></tbody>
       </table>

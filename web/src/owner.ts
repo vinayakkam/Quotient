@@ -1,6 +1,8 @@
 // Owner pages (P2/T14): metrics, approval queue, orders and audit log. Polls so new drafts appear without a reload.
 // All text is set with textContent, never innerHTML.
 
+import "./theme.css";
+
 type Approval = {
   id: number;
   action_type: string;
@@ -43,9 +45,15 @@ export function say(text: string, kind: "ok" | "error") {
   flash.className = kind;
 }
 
+const INR = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
+
+/// 453120 paise -> "₹4,531.20" (Indian digit grouping: ₹1,23,456.00).
 export function rupees(paise: unknown): string {
-  const p = typeof paise === "number" ? paise : 0;
-  return `Rs ${(p / 100).toFixed(2)}`;
+  return INR.format((typeof paise === "number" ? paise : 0) / 100);
+}
+
+function badge(text: string, kind: "ok" | "warn" | "info" | "" = "") {
+  return el("span", `badge ${kind}`.trim(), text);
 }
 
 /// Refresh hooks for the other sections, so a decision updates everything at once.
@@ -72,7 +80,9 @@ async function decide(id: number, decision: Record<string, unknown>, done: strin
 function card(a: Approval): HTMLElement {
   const box = el("article", "card");
   const total = (a.payload.quote as Record<string, unknown> | undefined)?.total_paise ?? a.payload.amount_paise;
-  box.append(el("h3", undefined, `${LABELS[a.action_type] ?? a.action_type} #${a.id}${total !== undefined ? ` · ${rupees(total)}` : ""}`));
+  const title = el("h3", undefined, `${LABELS[a.action_type] ?? a.action_type} #${a.id}${total !== undefined ? ` · ${rupees(total)}` : ""} `);
+  if (a.payload.replanned_from !== undefined) title.append(badge("re-planned", "info"));
+  box.append(title);
   box.append(el("div", "meta", `Requested ${a.created_at} UTC`));
   const text = a.payload.customer_message ?? a.payload.summary;
   box.append(el("div", "text", typeof text === "string" ? text : JSON.stringify(a.payload, null, 2)));
@@ -179,9 +189,9 @@ function orderRow(o: Order): HTMLTableRowElement {
   quote.append(link(`/api/quotes/${o.quote_id}/pdf`, `PDF #${o.quote_id}`));
   const pay = el("td");
   if (o.payment_status === "paid") {
-    pay.textContent = `Paid ${o.paid_at ?? ""}`;
+    pay.append(badge("Paid", "ok"), el("span", "meta", ` ${o.paid_at ?? ""}`));
   } else if (o.status === "cancelled") {
-    pay.textContent = "Cancelled";
+    pay.append(badge("Cancelled"));
   } else {
     pay.append(link(`/api/orders/${o.id}/payment-qr.svg`, "UPI QR"), " ");
     const ref = el("input");
@@ -206,7 +216,9 @@ function orderRow(o: Order): HTMLTableRowElement {
     ref.addEventListener("blur", () => (busy = false));
     pay.append(ref, " ", mark);
   }
-  tr.append(td(`#${o.id}`), td(o.customer_name), td(rupees(o.total_paise), "num"), td(o.status), quote, pay);
+  const status = el("td");
+  status.append(badge(o.status, o.status === "confirmed" ? "ok" : o.status === "open" ? "warn" : ""));
+  tr.append(td(`#${o.id}`), td(o.customer_name), td(rupees(o.total_paise), "num"), status, quote, pay);
   return tr;
 }
 
@@ -226,12 +238,70 @@ async function loadOrders() {
 type AuditEntry = { id: number; actor: string; action: string; details: unknown; created_at: string };
 const auditEl = document.querySelector<HTMLTableSectionElement>("#audit")!;
 
+type D = Record<string, unknown>;
+
+const VERBS: Record<string, string> = { approved: "Approved", edited: "Edited", rejected: "Rejected" };
+
+/// One plain sentence for an audit entry; unknown actions fall back to the action name.
+function summary(action: string, d: D): string {
+  const enq = d.enquiry_id !== undefined ? ` (enquiry ${d.enquiry_id})` : "";
+  if (action.startsWith("tool.")) {
+    const name = action.slice(5).replace(/_/g, " ");
+    return d.error ? `Agent tried ${name}${enq}: ${d.error}` : `Agent ran ${name}${enq}`;
+  }
+  if (action.startsWith("approval.")) {
+    const what = LABELS[String(d.action_type)] ?? String(d.action_type ?? "approval");
+    const verb = VERBS[action.slice(9)];
+    if (verb) return `${verb} ${what.toLowerCase()} #${d.approval_id}${d.note ? `: "${d.note}"` : ""}`;
+    return `Asked the owner: ${what.toLowerCase()} #${d.approval_id}`;
+  }
+  switch (action) {
+    case "chat.received":
+      return `Customer ${d.customer_id} wrote: "${d.text}"`;
+    case "chat.sent":
+      return `Sent to customer ${d.customer_id}${d.quote_id ? `: quote #${d.quote_id}` : ""}${d.upi_url ? " with UPI link" : ""}`;
+    case "enquiry.received":
+      return `New enquiry ${d.enquiry_id} from customer ${d.customer_id}`;
+    case "enquiry.parsed":
+      return `Understood enquiry ${d.enquiry_id}: ${Array.isArray((d.parsed as D)?.items) ? ((d.parsed as D).items as unknown[]).length : 0} item(s)`;
+    case "enquiry.timing":
+      return `Enquiry ${d.enquiry_id} handled in ${((Number(d.total_ms) || 0) / 1000).toFixed(1)} s (${d.outcome})`;
+    case "enquiry.failed":
+      return `Enquiry ${d.enquiry_id} failed at ${d.stage}: ${d.error}`;
+    case "order.paid":
+      return `Order #${d.order_id} paid, ${rupees(d.amount_paise)}${d.reference ? `, UPI ref ${d.reference}` : ""}`;
+    case "followup.drafted":
+      return `Reminder drafted for order #${d.order_id}`;
+    case "followup.sent":
+      return `Reminder sent for order #${d.order_id}`;
+    case "followup.cancelled":
+      return `Reminders stopped for order #${d.order_id}`;
+    case "quote.replanned":
+      return `Re-planned the quote after the owner's edit${enq}`;
+    case "customer.created":
+      return `New customer ${d.name ?? ""} ${d.phone ?? ""}`.trim();
+    case "recovery.duplicate_enquiry":
+      return `Same message again: linked to open enquiry ${d.enquiry_id}`;
+    case "recovery.handoff":
+      return `Assistant failed${enq}: handed to the owner`;
+    case "recovery.nudged":
+      return `Agent stopped without a quote${enq}: nudged once`;
+    default:
+      return action;
+  }
+}
+
 async function loadAudit() {
   const list = await api<AuditEntry[]>("/api/audit?limit=50");
   auditEl.replaceChildren(
     ...list.map((e) => {
       const tr = el("tr");
-      tr.append(td(e.created_at), td(e.actor), td(e.action), td(JSON.stringify(e.details), "details"));
+      const what = el("td");
+      what.append(el("div", undefined, summary(e.action, (e.details ?? {}) as D)));
+      const raw = el("details");
+      raw.append(el("summary", "meta", e.action), el("pre", "details", JSON.stringify(e.details, null, 2)));
+      what.append(raw);
+      tr.append(td(e.created_at), td(e.actor), what);
       return tr;
     }),
   );
