@@ -39,8 +39,11 @@ Minimal and black and white. Light and dark modes.
 - **Errors:** bold text, a border and an icon. No red.
 - **Type:** system font stack, tabular figures for money (`font-variant-numeric:
   tabular-nums`). Amounts right-aligned, `Rs 5,144.80` format.
-- **Shape:** 1px borders, 8px radius, no shadows except a 1px offset on the primary
-  button. Spacing scale 4 / 8 / 12 / 16 / 24 / 32.
+- **Shape (P1/T34):** the mockup's bold style without its colours: 2px black edges,
+  hard offset shadows (no blur) on cards, buttons and inputs in focus, 10-14px radius.
+  Buttons press in when clicked. White cards on a light grey page. Spacing scale
+  4 / 8 / 12 / 16 / 24 / 32.
+- **Headings:** Space Grotesk (self-hosted, works offline); body text in the system font.
 - **Icons:** one line-icon set (inline SVG, `currentColor`), 20px.
 - **Dark mode:** follows the system; a toggle in the top bar stores light / dark / system
   per device.
@@ -53,11 +56,13 @@ All colours are CSS variables in `web/src/theme.css`. Pages never use raw colour
 
 | Token | Light | Dark |
 |---|---|---|
-| `--bg` | `#ffffff` | `#000000` |
-| `--surface` | `#f5f5f5` | `#111111` |
+| `--bg` (cards, bars, inputs) | `#ffffff` | `#0d0d0d` |
+| `--surface` | `#f3f3f1` | `#181818` |
 | `--text` | `#0a0a0a` | `#f5f5f5` |
 | `--muted` | `#5c5c5c` | `#a3a3a3` |
+| `--page` (behind cards) | `#f1f1ee` | `#000000` |
 | `--border` | `#d4d4d4` | `#2e2e2e` |
+| `--shadow` (hard offset) | `#0a0a0a` | `#d4d4d4` |
 | `--strong` (filled badges, primary button) | `#0a0a0a` | `#f5f5f5` |
 | `--on-strong` | `#ffffff` | `#0a0a0a` |
 
