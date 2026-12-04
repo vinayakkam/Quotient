@@ -11,7 +11,7 @@ use quotient_core::{
 };
 use serde_json::{Value, json};
 
-use crate::{Agent, AgentError, Client, ParseError, parse_enquiry, shop_tools};
+use crate::{Agent, AgentError, Client, ParseError, Run, parse_enquiry, shop_tools};
 
 pub const SHOP_SYSTEM: &str = "You are the quoting assistant of a small Indian hardware and \
 building-materials shop. You get an enquiry id and the items a customer asked for.
@@ -21,6 +21,11 @@ Then call create_quote once with all lines. Use only product ids returned by sea
 never guess ids or prices. Skip an item you cannot match and say so.
 Finish with a short summary for the shop owner: what was quoted, any substitutes or skipped \
 items, and the total in rupees. The owner reviews the draft before the customer sees it.";
+
+/// Sent once when the agent ends without a quote although the customer asked for items.
+const NUDGE: &str = "You have not created a quote yet. Call create_quote now with every \
+product you matched. If no requested item is in the catalogue, reply with one sentence \
+saying so instead.";
 
 #[derive(Debug, thiserror::Error)]
 pub enum FlowError {
@@ -121,7 +126,7 @@ pub async fn draft_quote(
         enq.raw_text,
         json!(parsed.items)
     );
-    let run = match agent.run(&task).await {
+    let mut run = match agent.run(&task).await {
         Ok(run) => run,
         Err(e) => {
             enquiry::update_enquiry(pool, enquiry_id, "failed", None).await?;
@@ -131,6 +136,23 @@ pub async fn draft_quote(
             return Err(e.into());
         }
     };
+    // The model sometimes stops without quoting although items were found: nudge it once.
+    let quoted = |r: &Run| {
+        r.tool_calls
+            .iter()
+            .any(|(name, _, result)| name == "create_quote" && result.is_ok())
+    };
+    if !quoted(&run) && !parsed.items.is_empty() {
+        let mut messages = run.messages.clone();
+        messages.push(json!({ "role": "user", "content": NUDGE }));
+        let details = json!({ "enquiry_id": enquiry_id, "first_reply": run.reply });
+        audit::record(pool, Actor::Agent, "recovery.nudged", &details).await?;
+        if let Ok(next) = agent.continue_run(messages).await {
+            run.tool_calls.extend(next.tool_calls);
+            run.reply = next.reply;
+            run.messages = next.messages;
+        }
+    }
     for (name, args, result) in &run.tool_calls {
         let details = match result {
             Ok(out) => json!({ "enquiry_id": enquiry_id, "args": args, "result": out }),
@@ -761,5 +783,33 @@ mod tests {
         assert_eq!(quote_status(&pool, last).await, "pending_approval");
         assert_eq!(quote_status(&pool, last - 1).await, "superseded");
         assert_eq!(approval::list_pending(&pool).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn agent_that_forgets_to_quote_is_nudged_once() {
+        let pool = seeded("nudge").await;
+        let parsed = r#"{"items":[{"description":"LED bulb 9W","quantity":10,"unit":"pcs"}],"notes":null,"clarification":null}"#;
+        let (seen, client) = mock_chat(vec![
+            answer(parsed),
+            answer("The LED bulb 9W is in stock."),
+            call(
+                "a",
+                "create_quote",
+                json!({ "enquiry_id": 5, "lines": [{ "product_id": 18, "qty": 10 }] }),
+            ),
+            answer("Quoted."),
+        ])
+        .await;
+        let out = draft_quote(&client, &pool, 5).await.unwrap();
+        assert!(matches!(out, Outcome::Quoted { .. }), "{out:?}");
+        let nudge = seen.lock().unwrap()[2]["messages"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone();
+        assert_eq!(nudge["content"], NUDGE);
+        let log = audit::list(&pool, 50).await.unwrap();
+        assert!(log.iter().any(|e| e.action == "recovery.nudged"));
     }
 }
