@@ -20,6 +20,8 @@ pub struct Product {
     pub gst_rate_bps: i64,
     pub stock_qty: i64,
     pub category: String,
+    /// HSN code for the GST invoice, if set.
+    pub hsn: Option<String>,
 }
 
 /// Catalog price for one unit. Discounts are not in the catalog: any discount is an owner
@@ -57,7 +59,7 @@ pub async fn find_substitute(
     qty: i64,
 ) -> Result<Vec<Product>, DbError> {
     sqlx::query_as(
-        "SELECT p.id, p.name, p.sku, p.unit, p.price_paise, p.gst_rate_bps, p.stock_qty, p.category
+        "SELECT p.id, p.name, p.sku, p.unit, p.price_paise, p.gst_rate_bps, p.stock_qty, p.category, p.hsn
          FROM products p
          JOIN products orig ON orig.id = ?1
          WHERE p.category = orig.category AND p.id != orig.id AND p.stock_qty >= ?2
@@ -86,7 +88,7 @@ pub async fn search_products(
         .filter(|w| !w.is_empty())
         .collect();
     let all: Vec<Product> = sqlx::query_as(
-        "SELECT id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category FROM products",
+        "SELECT id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn FROM products",
     )
     .fetch_all(pool)
     .await?;

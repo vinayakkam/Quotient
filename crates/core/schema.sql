@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS products (
     price_paise   INTEGER NOT NULL CHECK (price_paise >= 0),
     gst_rate_bps  INTEGER NOT NULL CHECK (gst_rate_bps BETWEEN 0 AND 10000),
     stock_qty     INTEGER NOT NULL DEFAULT 0 CHECK (stock_qty >= 0),
-    category      TEXT    NOT NULL
+    category      TEXT    NOT NULL,
+    hsn           TEXT                                    -- HSN code for GST invoices (4, 6 or 8 digits)
 );
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
 

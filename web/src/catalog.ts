@@ -1,5 +1,6 @@
-// Inventory page: products with search and category filter, edit (price, GST, unit,
-// category, name), restock, stock count, add product, and GST for a whole category.
+// Catalog page (P2/T23, docs/ui.md): products with stock filter tabs, search and category
+// filter; edit name, price, GST, HSN, unit and category; restock; stock count; add a
+// product; GST for a whole category. Stock status is shown in words, never colour alone.
 
 import "./theme.css";
 import "./theme";
@@ -15,7 +16,10 @@ type Product = {
   gst_rate_bps: number;
   stock_qty: number;
   category: string;
+  hsn: string | null;
 };
+
+type StockFilter = "all" | "low" | "out";
 
 const LOW_STOCK = 10;
 const flash = document.querySelector<HTMLParagraphElement>("#flash")!;
@@ -25,6 +29,8 @@ const category = document.querySelector<HTMLSelectElement>("#category")!;
 const countEl = document.querySelector<HTMLSpanElement>("#count")!;
 const addForm = document.querySelector<HTMLFormElement>("#add")!;
 const gstForm = document.querySelector<HTMLFormElement>("#gst")!;
+const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"][data-stock]')];
+let stockFilter: StockFilter = "all";
 
 const ok = (t: string) => say(flash, t, "ok");
 const fail = (t: string) => say(flash, t, "error");
@@ -36,11 +42,19 @@ function gstInput(label: string, value = ""): HTMLInputElement {
   return i;
 }
 
-function stockBadge(p: Product) {
-  const b = el("span", "badge", String(p.stock_qty));
-  if (p.stock_qty === 0) b.classList.add("warn"), (b.textContent = "0 · out");
-  else if (p.stock_qty < LOW_STOCK) b.classList.add("warn"), (b.textContent = `${p.stock_qty} · low`);
-  return b;
+function stockLevel(p: Product): StockFilter {
+  if (p.stock_qty === 0) return "out";
+  return p.stock_qty < LOW_STOCK ? "low" : "all";
+}
+
+/// Number plus a word: "Out of stock" filled (needs action), "Low" outlined.
+function stockCell(p: Product) {
+  const wrap = el("span", "stock");
+  const level = stockLevel(p);
+  wrap.append(el("span", "num", String(p.stock_qty)));
+  if (level === "out") wrap.append(el("span", "badge strong", "Out of stock"));
+  if (level === "low") wrap.append(el("span", "badge ok", "Low"));
+  return wrap;
 }
 
 async function run(label: string, action: () => Promise<unknown>) {
@@ -68,9 +82,9 @@ function openForm(cell: HTMLTableCellElement, fields: HTMLElement[], submit: str
 function row(p: Product): HTMLTableRowElement {
   const tr = el("tr");
   const nameCell = el("td");
-  nameCell.append(el("div", undefined, p.name), el("div", "meta", `per ${p.unit}`));
-  const stock = el("td", "num");
-  stock.append(stockBadge(p));
+  nameCell.append(el("div", undefined, p.name), el("div", "meta", `${p.sku} · per ${p.unit}`));
+  const stock = el("td");
+  stock.append(stockCell(p));
   const actions = el("td", "actions");
   const edit = el("button", undefined, "Edit");
   const restock = el("button", undefined, "Restock");
@@ -78,13 +92,16 @@ function row(p: Product): HTMLTableRowElement {
   actions.append(edit, " ", restock, " ", count);
   tr.append(
     nameCell,
-    el("td", "meta", p.sku),
+    el("td", p.hsn ? undefined : "meta", p.hsn ?? "—"),
     el("td", undefined, p.category),
     el("td", "num", rupees(p.price_paise)),
     el("td", "num", `${p.gst_rate_bps / 100}%`),
     stock,
     actions,
   );
+  // Labels for the phone card layout (CSS shows them only on narrow screens).
+  const labels = ["Product", "HSN", "Category", "Price", "GST", "Stock", "Actions"];
+  [...tr.children].forEach((td, i) => td.setAttribute("data-label", labels[i]));
 
   edit.addEventListener("click", () => {
     tr.classList.add("editing");
@@ -93,9 +110,11 @@ function row(p: Product): HTMLTableRowElement {
     const price = input("Price (₹)", (p.price_paise / 100).toFixed(2));
     price.inputMode = "decimal";
     const gst = gstInput("GST %", String(p.gst_rate_bps / 100));
+    const hsn = input("HSN (4, 6 or 8 digits)", p.hsn ?? "");
+    hsn.inputMode = "numeric";
     const unit = input("Unit", p.unit);
     const cat = input("Category", p.category);
-    openForm(actions, [name, price, gst, unit, cat], "Save", () => {
+    openForm(actions, [name, price, gst, hsn, unit, cat], "Save", () => {
       const body: Record<string, unknown> = {};
       if (name.value.trim() !== p.name) body.name = name.value;
       const paise = rupeesToPaise(price.value);
@@ -106,6 +125,8 @@ function row(p: Product): HTMLTableRowElement {
       if (bps !== p.gst_rate_bps) body.gst_rate_bps = bps;
       if (unit.value.trim() !== p.unit) body.unit = unit.value;
       if (cat.value.trim().toLowerCase() !== p.category) body.category = cat.value;
+      // "" removes the code.
+      if (hsn.value.replace(/\s/g, "") !== (p.hsn ?? "")) body.hsn = hsn.value;
       if (!Object.keys(body).length) return load();
       run(`Saved ${p.sku}.`, () => api(`/api/products/${p.id}`, { method: "PATCH", body: JSON.stringify(body) }));
     });
@@ -148,9 +169,21 @@ async function load() {
   if (category.value) params.set("category", category.value);
   try {
     const list = await api<Product[]>(`/api/products?${params}`);
-    tbody.replaceChildren(...list.map(row));
-    const out = list.filter((p) => p.stock_qty === 0).length;
-    countEl.textContent = `${list.length} products${out ? `, ${out} out of stock` : ""}`;
+    const shown = list.filter((p) => {
+      const level = stockLevel(p);
+      return stockFilter === "all" || level === stockFilter || (stockFilter === "low" && level === "out");
+    });
+    tbody.replaceChildren(...shown.map(row));
+    if (!shown.length) {
+      const empty = el("td", "meta", "No products match.");
+      empty.colSpan = 7;
+      const tr = el("tr");
+      tr.append(empty);
+      tbody.replaceChildren(tr);
+    }
+    const out = list.filter((p) => stockLevel(p) === "out").length;
+    const low = list.filter((p) => stockLevel(p) === "low").length;
+    countEl.textContent = `${shown.length} of ${list.length} products · ${out} out of stock · ${low} low`;
   } catch (e) {
     fail(`Cannot load products: ${(e as Error).message}`);
   }
@@ -176,9 +209,11 @@ function buildAddForm() {
   const gst = gstInput("GST %", "18");
   const stock = input("Opening stock", "0", "number");
   const cat = input("Category");
+  const hsn = input("HSN (optional)");
+  hsn.inputMode = "numeric";
   const add = el("button", "primary", "Add product");
   add.type = "submit";
-  addForm.append(name, sku, unit, price, gst, stock, cat, add);
+  addForm.append(name, sku, unit, price, gst, hsn, stock, cat, add);
   addForm.addEventListener("submit", (e) => {
     e.preventDefault();
     const body = {
@@ -189,6 +224,7 @@ function buildAddForm() {
       gst_rate_bps: percentToBps(gst.value),
       stock_qty: Number(stock.value || 0),
       category: cat.value,
+      hsn: hsn.value.trim() || undefined,
     };
     if (Number.isNaN(body.price_paise) || Number.isNaN(body.gst_rate_bps)) return fail("Price and GST must be numbers.");
     run(`Added ${sku.value.toUpperCase()}.`, async () => {
@@ -224,6 +260,13 @@ search.addEventListener("input", () => {
   timer = window.setTimeout(load, 250);
 });
 category.addEventListener("change", load);
+for (const tab of tabs) {
+  tab.addEventListener("click", () => {
+    stockFilter = tab.dataset.stock as StockFilter;
+    for (const t of tabs) t.setAttribute("aria-selected", String(t === tab));
+    load();
+  });
+}
 
 buildAddForm();
 buildGstForm();

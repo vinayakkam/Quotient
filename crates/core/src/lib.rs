@@ -52,6 +52,7 @@ async fn migrate(pool: &SqlitePool) -> Result<(), DbError> {
             "link_token",
             "ALTER TABLE customers ADD COLUMN link_token TEXT",
         ),
+        ("products", "hsn", "ALTER TABLE products ADD COLUMN hsn TEXT"),
     ];
     for (table, column, alter) in added {
         let (present,): (i64,) = sqlx::query_as(
@@ -157,7 +158,13 @@ mod tests {
             sqlx::raw_sql(
                 "CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL,
                  phone TEXT UNIQUE, notes TEXT);
-                 INSERT INTO customers (name) VALUES ('Old');",
+                 INSERT INTO customers (name) VALUES ('Old');
+                 CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+                 sku TEXT NOT NULL UNIQUE, unit TEXT NOT NULL, price_paise INTEGER NOT NULL,
+                 gst_rate_bps INTEGER NOT NULL, stock_qty INTEGER NOT NULL DEFAULT 0,
+                 category TEXT NOT NULL);
+                 INSERT INTO products (name, sku, unit, price_paise, gst_rate_bps, category)
+                 VALUES ('Old pipe', 'OLD-1', 'pcs', 100, 1800, 'pipes');",
             )
             .execute(&old)
             .await
@@ -168,6 +175,11 @@ mod tests {
         assert!(customer::set_gstin(&pool, 1, Some("27AAPFU0939F1ZV")).await.unwrap());
         let c = customer::get_customer(&pool, 1).await.unwrap().unwrap();
         assert_eq!(c.gstin.as_deref(), Some("27AAPFU0939F1ZV"));
+        // Products from before HSN codes get the column, empty, and keep their data.
+        let p = inventory::get_product(&pool, 1).await.unwrap().unwrap();
+        assert_eq!((p.sku.as_str(), p.hsn), ("OLD-1", None));
+        let patch = inventory::ProductPatch { hsn: Some("3917".into()), ..Default::default() };
+        assert_eq!(inventory::update_product(&pool, 1, &patch).await.unwrap().hsn.as_deref(), Some("3917"));
         // Running it again changes nothing.
         migrate(&pool).await.unwrap();
     }

@@ -9,7 +9,7 @@ export default defineConfig({
         main: resolve(__dirname, "index.html"),
         chat: resolve(__dirname, "chat.html"),
         owner: resolve(__dirname, "owner.html"),
-        inventory: resolve(__dirname, "inventory.html"),
+        catalog: resolve(__dirname, "catalog.html"),
         database: resolve(__dirname, "database.html"),
       },
     },
