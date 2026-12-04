@@ -2,6 +2,10 @@
 //!
 //! POST /api/whatsapp/webhook   Twilio calls this for each incoming WhatsApp message.
 //!                              The reply is TwiML, so the answer goes back on WhatsApp.
+//! GET  /api/whatsapp/status     what is configured, the webhook URL to paste into
+//!                              Twilio; `?check=true` also asks Twilio if the
+//!                              account SID and auth token work.
+//! POST /api/whatsapp/test      {"to": "+91..."} sends a test message (setup check).
 //! `send`                        pushes an approved quote to the customer's WhatsApp.
 //!
 //! Every webhook request must carry a valid `X-Twilio-Signature` (HMAC-SHA1 of the public
@@ -12,11 +16,11 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
-    Form, Router,
-    extract::State,
+    Form, Json, Router,
+    extract::{Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit, Mac};
@@ -48,6 +52,8 @@ struct WhatsAppState {
 pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
     Router::new()
         .route(PATH, post(webhook))
+        .route("/api/whatsapp/status", get(status))
+        .route("/api/whatsapp/test", post(test_message))
         .with_state(WhatsAppState { db, llm, limit: Arc::new(RateLimit::from_env()) })
 }
 
@@ -164,6 +170,135 @@ async fn webhook(
     }
 }
 
+fn twilio_base() -> String {
+    std::env::var("TWILIO_API_BASE").unwrap_or_else(|_| "https://api.twilio.com".into())
+}
+
+/// Settings WhatsApp needs, in the order the setup guide fills them.
+const NEEDED: [(&str, &str); 4] = [
+    (settings::TWILIO_ACCOUNT_SID, "TWILIO_ACCOUNT_SID"),
+    (settings::TWILIO_AUTH_TOKEN, "TWILIO_AUTH_TOKEN"),
+    (settings::TWILIO_WHATSAPP_FROM, "TWILIO_WHATSAPP_FROM"),
+    (settings::PUBLIC_BASE_URL, "PUBLIC_BASE_URL"),
+];
+
+#[derive(serde::Deserialize)]
+struct StatusQuery {
+    #[serde(default)]
+    check: bool,
+}
+
+/// Setup state for the settings page. Never returns the auth token.
+async fn status(
+    State(s): State<WhatsAppState>,
+    Query(q): Query<StatusQuery>,
+) -> Result<Json<serde_json::Value>, crate::ApiError> {
+    let mut missing = Vec::new();
+    for (key, env) in NEEDED {
+        if settings::lookup(&s.db, key, env).await?.is_none() {
+            missing.push(key);
+        }
+    }
+    let base = settings::lookup(&s.db, settings::PUBLIC_BASE_URL, "PUBLIC_BASE_URL")
+        .await?
+        .map(|(u, _)| u);
+    let webhook_url = base
+        .as_deref()
+        .map(|b| format!("{}{PATH}", b.trim_end_matches('/')));
+    let https = base.as_deref().is_none_or(|b| b.starts_with("https://"));
+    let twilio = settings::twilio(&s.db).await?;
+    let account = match (&twilio, q.check) {
+        (Some(t), true) => Some(match account_check(&twilio_base(), t).await {
+            Ok(name) => json!({ "ok": true, "name": name }),
+            Err(e) => json!({ "ok": false, "error": e }),
+        }),
+        _ => None,
+    };
+    Ok(Json(json!({
+        "configured": twilio.is_some(),
+        "missing": missing,
+        "webhook_url": webhook_url,
+        "public_url_is_https": https,
+        "sender": twilio.as_ref().map(|t| t.whatsapp_from.clone()),
+        "account": account,
+    })))
+}
+
+/// Ask Twilio for the account: proves the SID and auth token. Returns its friendly name.
+async fn account_check(base: &str, t: &Twilio) -> Result<String, String> {
+    let url = format!("{base}/2010-04-01/Accounts/{}.json", t.account_sid);
+    let res = reqwest::Client::new()
+        .get(url)
+        .basic_auth(&t.account_sid, Some(&t.auth_token))
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| format!("cannot reach Twilio: {e}"))?;
+    match res.status() {
+        s if s.is_success() => {
+            let body: serde_json::Value = res.json().await.unwrap_or_default();
+            Ok(body["friendly_name"].as_str().unwrap_or("Twilio account").to_owned())
+        }
+        StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND => {
+            Err("Twilio refused the account SID or auth token".into())
+        }
+        s => Err(format!("Twilio answered {s}")),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct TestBody {
+    to: String,
+}
+
+/// Send one test message. In the sandbox the number must have sent `join <code>` first.
+async fn test_message(
+    State(s): State<WhatsAppState>,
+    body: Result<Json<TestBody>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<serde_json::Value>, crate::ApiError> {
+    use crate::ApiError;
+    let Json(b) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
+    let to = customer::normalize_phone(&b.to)
+        .filter(|p| p.starts_with('+'))
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::BAD_REQUEST,
+                "give the number with country code, e.g. +919820011001".into(),
+            )
+        })?;
+    let twilio = settings::twilio(&s.db).await?.ok_or_else(|| {
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "WhatsApp is not configured: fill in all four WhatsApp settings".into(),
+        )
+    })?;
+    let text = "Quotient test message: WhatsApp is connected.";
+    deliver(&twilio_base(), &twilio, &to, text)
+        .await
+        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(json!({ "sent": true, "to": format!("whatsapp:{to}") })))
+}
+
+/// POST one message through Twilio's Messages API.
+async fn deliver(base: &str, twilio: &Twilio, phone: &str, text: &str) -> Result<String, String> {
+    let url = format!("{base}/2010-04-01/Accounts/{}/Messages.json", twilio.account_sid);
+    let to = format!("whatsapp:{phone}");
+    let res = reqwest::Client::new()
+        .post(url)
+        .basic_auth(&twilio.account_sid, Some(&twilio.auth_token))
+        .form(&[("From", twilio.whatsapp_from.as_str()), ("To", to.as_str()), ("Body", text)])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = res.status();
+    let body = res.text().await.unwrap_or_default();
+    if status.is_success() {
+        Ok(to)
+    } else {
+        Err(format!("Twilio {status}: {body}"))
+    }
+}
+
 /// Send `text` to the customer's WhatsApp, if Twilio is configured and the customer has a
 /// phone number. Failures are audited, not returned: the quote already went to the chat.
 pub async fn send(db: &SqlitePool, customer_id: i64, text: &str) {
@@ -178,31 +313,7 @@ pub async fn send(db: &SqlitePool, customer_id: i64, text: &str) {
         else {
             return Ok(None);
         };
-        let base =
-            std::env::var("TWILIO_API_BASE").unwrap_or_else(|_| "https://api.twilio.com".into());
-        let url = format!(
-            "{base}/2010-04-01/Accounts/{}/Messages.json",
-            twilio.account_sid
-        );
-        let to = format!("whatsapp:{phone}");
-        let res = reqwest::Client::new()
-            .post(url)
-            .basic_auth(&twilio.account_sid, Some(&twilio.auth_token))
-            .form(&[
-                ("From", twilio.whatsapp_from.as_str()),
-                ("To", to.as_str()),
-                ("Body", text),
-            ])
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        let status = res.status();
-        let body = res.text().await.unwrap_or_default();
-        if status.is_success() {
-            Ok(Some(to))
-        } else {
-            Err(format!("Twilio {status}: {body}"))
-        }
+        deliver(&twilio_base(), &twilio, &phone, text).await.map(Some)
     }
     .await;
     let (action, details) = match result {
@@ -424,5 +535,96 @@ mod tests {
             .unwrap();
         send(&db, 1, "again").await;
         assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod setup_tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+    use axum::http::Request;
+    use quotient_core::settings::set_setting;
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    async fn db(name: &str) -> SqlitePool {
+        let path = std::env::temp_dir().join(format!(
+            "quotient-wa-setup-{name}-{}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let db = quotient_core::connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
+        quotient_core::seed(&db).await.unwrap();
+        db
+    }
+
+    async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn status_lists_what_is_missing_and_the_webhook_url() {
+        let db = db("status").await;
+        let app = router(db.clone(), None);
+        let (s, st) = call(&app, "GET", "/api/whatsapp/status", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(st["configured"], false);
+        assert_eq!(st["webhook_url"], Value::Null);
+
+        set_setting(&db, settings::PUBLIC_BASE_URL, Some("https://shop.ngrok.app/"))
+            .await
+            .unwrap();
+        set_setting(&db, settings::TWILIO_ACCOUNT_SID, Some("AC1")).await.unwrap();
+        let (_, st) = call(&app, "GET", "/api/whatsapp/status", None).await;
+        assert_eq!(st["webhook_url"], "https://shop.ngrok.app/api/whatsapp/webhook");
+        assert_eq!(st["public_url_is_https"], true);
+        let missing: Vec<&str> = st["missing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(missing.contains(&"twilio_auth_token") && !missing.contains(&"twilio_account_sid"));
+
+        let (s, _) = call(&app, "POST", "/api/whatsapp/test", Some(json!({ "to": "98200" }))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _) =
+            call(&app, "POST", "/api/whatsapp/test", Some(json!({ "to": "+919820011001" }))).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "not fully configured yet");
+    }
+
+    #[tokio::test]
+    async fn account_check_reports_good_and_bad_credentials() {
+        let fake = Router::new()
+            .route(
+                "/2010-04-01/Accounts/ACgood.json",
+                get(|| async { axum::Json(json!({ "friendly_name": "My shop" })) }),
+            )
+            .route(
+                "/2010-04-01/Accounts/ACbad.json",
+                get(|| async { StatusCode::UNAUTHORIZED }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+        let t = |sid: &str| Twilio {
+            account_sid: sid.into(),
+            auth_token: "t".into(),
+            whatsapp_from: "whatsapp:+14155238886".into(),
+            public_base_url: "https://x".into(),
+        };
+        assert_eq!(account_check(&base, &t("ACgood")).await.unwrap(), "My shop");
+        assert!(account_check(&base, &t("ACbad")).await.unwrap_err().contains("refused"));
     }
 }
