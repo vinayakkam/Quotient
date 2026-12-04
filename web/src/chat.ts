@@ -1,0 +1,148 @@
+// Customer side of the chat (simulated WhatsApp). Polls the thread so quotes the owner
+// approves show up without a reload. All text is set with textContent, never innerHTML.
+
+type Customer = { id: number; name: string; phone: string | null };
+type Message = {
+  id: number;
+  customer_id: number;
+  direction: "in" | "out";
+  text: string;
+  pdf_url: string | null;
+  upi_url: string | null;
+  qr_url: string | null;
+  created_at: string;
+};
+type Reply = { enquiry_id: number; reply: Message | null; state: string };
+
+const select = document.querySelector<HTMLSelectElement>("#customer")!;
+const phone = document.querySelector<HTMLInputElement>("#phone")!;
+const thread = document.querySelector<HTMLDivElement>("#thread")!;
+const form = document.querySelector<HTMLFormElement>("form.send")!;
+const input = document.querySelector<HTMLInputElement>("#message")!;
+const sendButton = document.querySelector<HTMLButtonElement>("#send")!;
+const stateEl = document.querySelector<HTMLParagraphElement>("#state")!;
+
+const STATES: Record<string, string> = {
+  clarifying: "The shop asked a question.",
+  awaiting_approval: "The shop is preparing your quotation.",
+  no_match: "The shop could not find these items.",
+  needs_owner: "A person from the shop will reply.",
+};
+const POLL_MS = 3000;
+let lastRendered = "";
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, init);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data as T;
+}
+
+function status(text: string, error = false) {
+  stateEl.textContent = text;
+  stateEl.className = error ? "error" : "";
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function link(href: string, label: string) {
+  const a = el("a", undefined, label);
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener";
+  return a;
+}
+
+function render(messages: Message[]) {
+  const key = messages.map((m) => m.id).join(",");
+  if (key === lastRendered) return;
+  lastRendered = key;
+  thread.replaceChildren(
+    ...messages.map((m) => {
+      const bubble = el("div", `msg ${m.direction}`, m.text);
+      if (m.pdf_url || m.upi_url || m.qr_url) {
+        const files = el("div", "files");
+        if (m.pdf_url) files.append(link(m.pdf_url, "Quotation PDF"));
+        if (m.upi_url) files.append(link(m.upi_url, "Pay with UPI"));
+        if (m.qr_url) {
+          const img = el("img");
+          img.src = m.qr_url;
+          img.alt = "UPI payment QR code";
+          files.append(img);
+        }
+        bubble.append(files);
+      }
+      bubble.append(el("div", "meta", m.created_at));
+      return bubble;
+    }),
+  );
+  thread.scrollTop = thread.scrollHeight;
+}
+
+async function refresh() {
+  const id = Number(select.value);
+  if (!id) return;
+  try {
+    render(await api<Message[]>(`/api/chat/${id}`));
+  } catch (err) {
+    status(`Cannot load chat: ${(err as Error).message}`, true);
+  }
+}
+
+async function loadCustomers(selectId?: number) {
+  const customers = await api<Customer[]>("/api/customers");
+  select.replaceChildren(
+    ...customers.map((c) => {
+      const opt = el("option", undefined, `${c.name}${c.phone ? ` (${c.phone})` : ""}`);
+      opt.value = String(c.id);
+      return opt;
+    }),
+  );
+  if (selectId) select.value = String(selectId);
+}
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const message = input.value.trim();
+  if (!message) return;
+  const byPhone = phone.value.trim();
+  const body = byPhone ? { phone: byPhone, message } : { customer_id: Number(select.value), message };
+  sendButton.disabled = true;
+  status("Sending...");
+  try {
+    const r = await api<Reply>("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    input.value = "";
+    if (byPhone && r.reply) {
+      // A new phone number may have created a customer: show and select it.
+      phone.value = "";
+      await loadCustomers(r.reply.customer_id);
+    }
+    status(STATES[r.state] ?? "");
+    await refresh();
+  } catch (err) {
+    status(`Not sent: ${(err as Error).message}`, true);
+  } finally {
+    sendButton.disabled = false;
+    input.focus();
+  }
+});
+
+select.addEventListener("change", () => {
+  lastRendered = "";
+  status("");
+  refresh();
+});
+
+loadCustomers()
+  .then(refresh)
+  .catch((err) => status(`Cannot load customers: ${(err as Error).message}`, true));
+setInterval(refresh, POLL_MS);

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Quotient chat</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 16px; color: #1a1a1a; }
+      nav a { margin-right: 16px; }
+      .who { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 16px 0; }
+      select, input, button { font-size: 16px; padding: 8px; }
+      #thread { border: 1px solid #e7e7e7; border-radius: 8px; padding: 12px; height: 60vh; overflow-y: auto; background: #f7f7f7; }
+      .msg { max-width: 80%; margin: 8px 0; padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; word-wrap: break-word; }
+      .in { margin-left: auto; background: #c6dcff; }
+      .out { margin-right: auto; background: #ffffff; border: 1px solid #e7e7e7; }
+      .meta { font-size: 12px; color: #595959; margin-top: 4px; }
+      .files a { display: inline-block; margin: 6px 12px 0 0; }
+      .files img { display: block; width: 160px; height: 160px; margin-top: 8px; background: #fff; }
+      form.send { display: flex; gap: 8px; margin-top: 12px; }
+      form.send input { flex: 1; }
+      #state { margin-top: 8px; min-height: 1.5em; color: #595959; }
+      .error { color: #bd0a0a; }
+    </style>
+  </head>
+  <body>
+    <nav><a href="/">Settings</a><a href="/chat.html">Customer chat</a></nav>
+    <h1>Customer chat</h1>
+    <div class="who">
+      <label for="customer">Customer</label>
+      <select id="customer"></select>
+      <span>or phone</span>
+      <input id="phone" type="tel" placeholder="+91 90000 00000" />
+    </div>
+    <div id="thread" aria-live="polite"></div>
+    <form class="send">
+      <input id="message" autocomplete="off" placeholder="Type a message, e.g. Need 20 PVC pipe half inch" />
+      <button type="submit" id="send">Send</button>
+    </form>
+    <p id="state" role="status"></p>
+    <script type="module" src="/src/chat.ts"></script>
+  </body>
+</html>
