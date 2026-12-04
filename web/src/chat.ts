@@ -2,6 +2,7 @@
 // approves show up without a reload. All text is set with textContent, never innerHTML.
 
 import "./theme.css";
+import "./theme";
 import { authFetch } from "./auth";
 
 type Customer = { id: number; name: string; phone: string | null };

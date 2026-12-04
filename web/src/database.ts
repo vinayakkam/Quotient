@@ -2,6 +2,7 @@
 // Long JSON cells fold into a <details>. Nothing here can change data.
 
 import "./theme.css";
+import "./theme";
 import { api, el, rupees, say } from "./ui";
 
 type TableInfo = { name: string; rows: number; columns: string[] };
