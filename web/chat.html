@@ -19,7 +19,6 @@
       .chat { display: flex; flex-direction: column; height: calc(100dvh - 60px); max-width: 720px; margin: 0 auto; }
       body.customer-view { padding: 0; max-width: none; }
       body.customer-view .chat { height: 100dvh; }
-      body.has-shell .content:has(> .chat) { padding: 0; max-width: none; }
       .chat-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
       .chat-head .avatar { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 999px; background: var(--strong); color: var(--on-strong); font-weight: 800; flex: none; }
       .chat-head h1 { font-size: 17px; margin: 0; }
@@ -73,12 +72,11 @@
       .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
       @media (max-width: 768px) {
-        body.has-shell .chat { height: calc(100dvh - 56px - 72px); }
         form.send select { max-width: 76px; }
       }
     </style>
   </head>
-  <body>
+  <body class="customer-view">
     <nav aria-label="Pages"><a href="/">Settings</a><a href="/chat.html" aria-current="page">Customer chat</a><a href="/owner.html">Owner</a><a href="/catalog.html">Catalog</a><a href="/database.html">Database</a></nav>
     <div class="chat">
       <header class="chat-head">

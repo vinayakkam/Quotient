@@ -100,6 +100,11 @@ function isCurrent(link: Link) {
 function navLink(link: Link, cls: string) {
   const a = make("a", cls);
   a.href = link.href;
+  // The chat is a customer window without owner navigation: open it beside the app.
+  if (link.href === "/chat.html") {
+    a.target = "quotient-customer";
+    a.title = "Opens the customer chat in its own window";
+  }
   a.append(icon(link.icon), make("span", "", link.label));
   if (isCurrent(link)) a.setAttribute("aria-current", "page");
   return a;
@@ -178,9 +183,10 @@ function tabBar() {
   return bar;
 }
 
-/// A customer's chat link (`/chat.html?c=...`) gets no owner navigation.
+/// The chat page is a customer window (a customer's link, or the owner's simulator
+/// playing a customer): it never shows owner navigation, on phones or desktops.
 function isCustomerView() {
-  return normalPath(location.pathname) === "/chat.html" && new URLSearchParams(location.search).has("c");
+  return normalPath(location.pathname) === "/chat.html";
 }
 
 function mount() {
