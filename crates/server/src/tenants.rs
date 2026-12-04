@@ -191,35 +191,51 @@ async fn signup(
         return Err(ApiError(StatusCode::BAD_REQUEST, format!("unknown shop type `{shop_type}`")));
     }
     let address = b.address.as_deref().map(str::trim).filter(|a| !a.is_empty());
+    // Printed in every quote and invoice header: keep them to a line.
+    if b.shop_name.trim().chars().count() > 120 || address.is_some_and(|a| a.chars().count() > 300) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "shop name up to 120 characters, address up to 300".into()));
+    }
     if !t.login_limit.allow("signup") {
         return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many sign-ups; wait a minute".into()));
     }
+    // Refuse a bad email, a short password or a taken email before creating anything:
+    // a refused sign-up must leave no shop, database file or renamed shop behind.
+    accounts::check_new_owner(&t.accounts, &b.email, &b.password).await?;
     // The shop database from before accounts goes to the first owner who signs up on the
     // machine running the server; everyone else gets a new, empty shop.
     let local = is_direct_local(peer.ok().map(|ConnectInfo(p)| p), &headers);
     let claim = if local { accounts::unclaimed_shop(&t.accounts).await? } else { None };
-    let shop = match claim {
-        Some(s) => {
-            accounts::rename_shop(&t.accounts, s.id, &b.shop_name).await?;
-            s
-        }
-        None => {
-            let shop = accounts::add_shop(&t.accounts, &b.shop_name, &t.shop_db_template).await?;
-            if let Some(dir) = shop.db_url.strip_prefix("sqlite://").and_then(|p| std::path::Path::new(p).parent()) {
-                let _ = std::fs::create_dir_all(dir);
+    let (shop, created) = match claim {
+        Some(s) => (s, false),
+        None => (accounts::add_shop(&t.accounts, &b.shop_name, &t.shop_db_template).await?, true),
+    };
+    // The owner first: if this still fails (two sign-ups with one email at once), a new
+    // shop is removed again and a claimed one is left as it was.
+    let user = match accounts::add_owner(&t.accounts, shop.id, &b.email, &b.password).await {
+        Ok(user) => user,
+        Err(e) => {
+            if created && let Err(rm) = accounts::remove_shop(&t.accounts, shop.id).await {
+                tracing::warn!("sign-up failed and shop {} was not removed: {rm}", shop.id);
             }
-            let db = quotient_core::connect(&shop.db_url).await?;
-            if b.demo {
-                quotient_core::demo::seed_for(&db, shop_type).await?;
-            }
-            shop
+            return Err(e.into());
         }
     };
+    if created {
+        if let Some(dir) = shop.db_url.strip_prefix("sqlite://").and_then(|p| std::path::Path::new(p).parent()) {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let db = quotient_core::connect(&shop.db_url).await?;
+        if b.demo {
+            quotient_core::demo::seed_for(&db, shop_type).await?;
+        }
+    } else {
+        accounts::rename_shop(&t.accounts, shop.id, &b.shop_name).await?;
+    }
     // Shop details go into the shop's own settings (also for a claimed existing shop).
     {
         use quotient_core::settings::{self, SHOP_ADDRESS, SHOP_GSTIN, SHOP_NAME, SHOP_TYPE};
         let db = quotient_core::connect(&shop.db_url).await?;
-        settings::set_setting(&db, SHOP_NAME, Some(&b.shop_name)).await?;
+        settings::set_setting(&db, SHOP_NAME, Some(b.shop_name.trim())).await?;
         settings::set_setting(&db, SHOP_TYPE, Some(shop_type)).await?;
         if let Some(a) = address {
             settings::set_setting(&db, SHOP_ADDRESS, Some(a)).await?;
@@ -228,7 +244,6 @@ async fn signup(
             settings::set_setting(&db, SHOP_GSTIN, Some(g)).await?;
         }
     }
-    let user = accounts::add_owner(&t.accounts, shop.id, &b.email, &b.password).await?;
     let token = accounts::new_session(&t.accounts, user).await?;
     let me = accounts::session(&t.accounts, &token).await?;
     let mut res = (StatusCode::CREATED, Json(json!(me))).into_response();
@@ -511,5 +526,39 @@ mod tests {
         assert_eq!(customer_route("/api/c/abc"), None);
         assert_eq!(webhook_route("/api/s/4/whatsapp/meta"), Some((4, "/api/whatsapp/meta".into())));
         assert_eq!(webhook_route("/api/s/4/orders"), None, "only webhooks are public");
+    }
+
+    #[tokio::test]
+    async fn failed_signup_creates_no_shop_and_leaves_the_old_one_alone() {
+        let s = setup("signup-fail", true).await;
+        let shop_files = |dir: &std::path::Path| {
+            std::fs::read_dir(dir).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("shop-")).count()
+        };
+        // A remote owner signs up: one new shop.
+        let (st, _, _) = call(&s.app, REMOTE, "POST", "/api/auth/signup", None, signup_body("Shop A", "a@a.in", true)).await;
+        assert_eq!(st, StatusCode::CREATED);
+        let files = shop_files(&s.dir);
+        // The same email again, a weak password, a bad email: refused, and no new shop.
+        for body in [
+            signup_body("Shop B", "a@a.in", true),
+            Some(json!({ "shop_name": "Shop C", "email": "c@c.in", "password": "short", "demo": true })),
+            Some(json!({ "shop_name": "Shop D", "email": "nope", "password": "long enough pw", "demo": true })),
+            Some(json!({ "shop_name": "x".repeat(121), "email": "e@e.in", "password": "long enough pw" })),
+            Some(json!({ "shop_name": "Shop F", "email": "f@f.in", "password": "long enough pw", "address": "y".repeat(301) })),
+        ] {
+            let (st, _, _) = call(&s.app, REMOTE, "POST", "/api/auth/signup", None, body).await;
+            assert!(st.is_client_error(), "{st}");
+        }
+        assert_eq!(shop_files(&s.dir), files, "no database file for a refused sign-up");
+
+        // A refused local sign-up must not rename or rewrite the shop waiting for its owner.
+        let bad = json!({ "shop_name": "Hijacked", "email": "a@a.in", "password": "long enough pw", "address": "Elsewhere" });
+        let (st, _, _) = call(&s.app, LOCAL, "POST", "/api/auth/signup", None, Some(bad)).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        let (st, _, owner) = call(&s.app, LOCAL, "POST", "/api/auth/signup", None, signup_body("Patil Hardware", "p@p.in", false)).await;
+        assert_eq!(st, StatusCode::CREATED);
+        let (_, set, _) = call(&s.app, LOCAL, "GET", "/api/settings", owner.as_deref(), None).await;
+        assert_eq!(set["shop_name"]["value"], "Patil Hardware");
+        assert_ne!(set["shop_address"]["value"], "Elsewhere");
     }
 }
