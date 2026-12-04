@@ -1,0 +1,225 @@
+//! Customer chat API (simulated channel) and customer list.
+//!
+//! POST /api/chat                 {"customer_id": 1, "message": "..."} -> ChatReply
+//! GET  /api/chat/{customer_id}   the customer's thread, oldest first
+//! GET  /api/customers
+
+use axum::{
+    Json, Router,
+    extract::{Path, State, rejection::JsonRejection},
+    http::StatusCode,
+    routing::{get, post},
+};
+use quotient_agent::{ChannelError, ChatReply, Client, FlowError, handle_message};
+use quotient_core::{
+    SqlitePool,
+    chat::{self, ChatMessage},
+    customer::{self, Customer},
+};
+use serde::Deserialize;
+
+use crate::ApiError;
+
+#[derive(Clone)]
+struct ChatState {
+    db: SqlitePool,
+    /// `None` when GROQ_API_KEY is not set; chat then answers 503.
+    llm: Option<Client>,
+}
+
+pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
+    Router::new()
+        .route("/api/chat", post(send))
+        .route("/api/chat/{customer_id}", get(thread))
+        .route("/api/customers", get(customers))
+        .with_state(ChatState { db, llm })
+}
+
+#[derive(Deserialize)]
+struct Inbound {
+    customer_id: i64,
+    message: String,
+}
+
+impl From<ChannelError> for ApiError {
+    fn from(e: ChannelError) -> Self {
+        match e {
+            ChannelError::UnknownCustomer(_) => ApiError(StatusCode::NOT_FOUND, e.to_string()),
+            ChannelError::EmptyMessage => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
+            ChannelError::Db(db) => db.into(),
+            ChannelError::Flow(FlowError::Db(db)) => db.into(),
+            // Model or Groq failure: the customer's message is stored, the enquiry is `failed`.
+            ChannelError::Flow(f) => {
+                tracing::error!("chat flow failed: {f}");
+                ApiError(
+                    StatusCode::BAD_GATEWAY,
+                    format!("assistant unavailable: {f}"),
+                )
+            }
+        }
+    }
+}
+
+async fn send(
+    State(s): State<ChatState>,
+    body: Result<Json<Inbound>, JsonRejection>,
+) -> Result<Json<ChatReply>, ApiError> {
+    let Json(m) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
+    let llm = s.llm.as_ref().ok_or_else(|| {
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "GROQ_API_KEY is not set".into(),
+        )
+    })?;
+    Ok(Json(
+        handle_message(llm, &s.db, m.customer_id, &m.message).await?,
+    ))
+}
+
+async fn thread(
+    State(s): State<ChatState>,
+    Path(customer_id): Path<i64>,
+) -> Result<Json<Vec<ChatMessage>>, ApiError> {
+    if customer::get_customer(&s.db, customer_id).await?.is_none() {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            format!("customer {customer_id} not found"),
+        ));
+    }
+    Ok(Json(chat::list_messages(&s.db, customer_id).await?))
+}
+
+async fn customers(State(s): State<ChatState>) -> Result<Json<Vec<Customer>>, ApiError> {
+    Ok(Json(customer::list_customers(&s.db).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+    use axum::http::Request;
+    use serde_json::{Value, json};
+    use std::time::Duration;
+    use tower::ServiceExt;
+
+    async fn call(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn db(name: &str) -> SqlitePool {
+        let path = std::env::temp_dir().join(format!(
+            "quotient-api-chat-{name}-{}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let db = quotient_core::connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
+        quotient_core::seed(&db).await.unwrap();
+        db
+    }
+
+    /// Fake Groq that always asks the customer a clarifying question.
+    async fn fake_groq() -> Client {
+        let reply = json!({ "choices": [{ "message": { "role": "assistant",
+            "content": r#"{"items":[],"notes":null,"clarification":"Which size do you need?"}"# } }] });
+        let app = Router::new().route(
+            "/chat/completions",
+            post(move || async move { Json(reply) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Client::new("k".into(), Duration::from_secs(5))
+            .unwrap()
+            .with_base_url(url)
+    }
+
+    #[tokio::test]
+    async fn chat_round_trip() {
+        let app = router(db("round-trip").await, Some(fake_groq().await));
+
+        let (s, list) = call(&app, "GET", "/api/customers", None).await;
+        assert_eq!((s, list.as_array().unwrap().len()), (StatusCode::OK, 10));
+
+        let msg = json!({ "customer_id": 3, "message": "blue pipe chahiye" });
+        let (s, r) = call(&app, "POST", "/api/chat", Some(msg)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(r["state"], "clarifying");
+        assert_eq!(r["reply"]["text"], "Which size do you need?");
+        assert_eq!(r["reply"]["direction"], "out");
+
+        let (s, thread) = call(&app, "GET", "/api/chat/3", None).await;
+        assert_eq!(s, StatusCode::OK);
+        let texts: Vec<_> = thread
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["text"].clone())
+            .collect();
+        assert_eq!(
+            texts,
+            [json!("blue pipe chahiye"), json!("Which size do you need?")]
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_errors() {
+        let app = router(db("errors").await, Some(fake_groq().await));
+        let (s, _) = call(
+            &app,
+            "POST",
+            "/api/chat",
+            Some(json!({ "customer_id": 999, "message": "hi" })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (s, _) = call(
+            &app,
+            "POST",
+            "/api/chat",
+            Some(json!({ "customer_id": 1, "message": " " })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, body) = call(
+            &app,
+            "POST",
+            "/api/chat",
+            Some(json!({ "message": "no id" })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(body["error"].is_string());
+        let (s, _) = call(&app, "GET", "/api/chat/999", None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
+        let no_llm = router(db("no-llm").await, None);
+        let (s, body) = call(
+            &no_llm,
+            "POST",
+            "/api/chat",
+            Some(json!({ "customer_id": 1, "message": "hi" })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["error"], "GROQ_API_KEY is not set");
+    }
+}
