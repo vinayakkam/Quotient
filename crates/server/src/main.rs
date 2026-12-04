@@ -30,7 +30,9 @@ async fn main() {
     tracing_subscriber::fmt::init();
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
-    let addr = format!("0.0.0.0:{port}");
+    // Only this machine by default; HOST=0.0.0.0 opens it to the network (set OWNER_TOKEN first).
+    let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    let addr = format!("{host}:{port}");
 
     let db_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://quotient.db".into());
     let db = quotient_core::connect(&db_url)
