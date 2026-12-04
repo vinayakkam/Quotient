@@ -16,6 +16,7 @@ use quotient_core::{
 };
 use serde_json::json;
 
+mod access;
 mod chat;
 #[cfg(test)]
 mod e2e;
