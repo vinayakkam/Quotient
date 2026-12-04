@@ -99,6 +99,7 @@ fn app(db: SqlitePool) -> Router {
         .route("/api/approvals/{id}", get(get_approval))
         .route("/api/approvals/{id}/decision", post(decide))
         .route("/api/audit", get(audit_log))
+        .route("/api/audit/actions", get(audit_actions))
         .route("/api/quotes/{id}/pdf", get(quote_pdf))
         .route("/api/orders", get(list_orders))
         .route("/api/orders/{id}/paid", post(mark_paid))
@@ -190,15 +191,43 @@ async fn get_approval(
 #[derive(serde::Deserialize)]
 struct AuditQuery {
     limit: Option<i64>,
+    actor: Option<String>,
+    action: Option<String>,
+    before: Option<i64>,
 }
 
-/// Newest first. `?limit=` defaults to 100, capped at 500.
+/// Newest first. `?limit=` defaults to 100, capped at 500. `?actor=` one of agent, owner,
+/// customer, system; `?action=` an action or group (`tool`); `?before=` an entry id for
+/// the next page.
 async fn audit_log(
     State(db): State<SqlitePool>,
     Query(q): Query<AuditQuery>,
 ) -> Result<Json<Vec<AuditEntry>>, ApiError> {
-    let limit = q.limit.unwrap_or(100).clamp(1, 500);
-    Ok(Json(audit::list(&db, limit).await?))
+    let actor = q.actor.filter(|a| !a.is_empty());
+    if let Some(a) = &actor
+        && !matches!(a.as_str(), "agent" | "owner" | "customer" | "system")
+    {
+        return Err(ApiError(StatusCode::BAD_REQUEST, format!("actor must be agent, owner, customer or system, not {a:?}")));
+    }
+    let filter = audit::Filter {
+        actor,
+        action: q.action.filter(|a| !a.is_empty()),
+        before_id: q.before,
+        limit: q.limit.unwrap_or(100).clamp(1, 500),
+    };
+    Ok(Json(audit::search(&db, &filter).await?))
+}
+
+#[derive(serde::Serialize)]
+struct ActionCount {
+    action: String,
+    count: i64,
+}
+
+/// Every action in the log with its count, for the audit page's filter.
+async fn audit_actions(State(db): State<SqlitePool>) -> Result<Json<Vec<ActionCount>>, ApiError> {
+    let rows = audit::action_counts(&db).await?;
+    Ok(Json(rows.into_iter().map(|(action, count)| ActionCount { action, count }).collect()))
 }
 
 /// Payment routes need the shop's UPI id, so they get their own state.
@@ -642,6 +671,19 @@ mod tests {
         assert_eq!(s, StatusCode::OK);
         assert_eq!(log.as_array().unwrap().len(), 2);
         assert_eq!(log[0]["actor"], json!("owner"));
+        let (s, log) = call(&app, "GET", "/api/audit?actor=owner&action=approval", None).await;
+        assert_eq!(s, StatusCode::OK);
+        let log = log.as_array().unwrap();
+        assert!(!log.is_empty());
+        assert!(log.iter().all(|e| e["actor"] == "owner" && e["action"].as_str().unwrap().starts_with("approval.")));
+        let first = log[0]["id"].as_i64().unwrap();
+        let (_, older) = call(&app, "GET", &format!("/api/audit?actor=owner&action=approval&before={first}"), None).await;
+        assert_eq!(older.as_array().unwrap().len(), log.len() - 1);
+        let (s, _) = call(&app, "GET", "/api/audit?actor=robot", None).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, actions) = call(&app, "GET", "/api/audit/actions", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(actions.as_array().unwrap().iter().any(|a| a["action"] == "order.paid" && a["count"] == 1));
 
         // Unknown decision kind: 400 with the usual JSON error body.
         let (s, body) = call(&app, "POST", &uri, Some(json!({"decision": "maybe"}))).await;
