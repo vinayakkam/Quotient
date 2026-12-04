@@ -61,3 +61,23 @@ INSERT INTO enquiries (id, customer_id, raw_text) VALUES
     (4, 4,  '40 bags PPC cement and 200 kg TMT 12mm, delivery to site tomorrow'),
     (5, 10, 'Need 10 LED bulb 9W and 2 MCB 32A'),
     (6, 1,  'Need 20 PVC pipe half inch, 30 elbow half inch and 2 solvent cement. Please send rate.');
+
+-- HSN codes (chapter-level headings) for the GST invoice.
+UPDATE products SET hsn = CASE
+    WHEN id BETWEEN 1 AND 9 THEN '3917'   -- PVC and CPVC pipes, hoses, conduit, fittings
+    WHEN id = 10 THEN '8481'              -- valves
+    WHEN id = 11 THEN '3506'              -- solvent cement (adhesive)
+    WHEN id BETWEEN 12 AND 14 THEN '8544' -- insulated wire
+    WHEN id BETWEEN 15 AND 17 THEN '8536' -- switches, sockets, MCBs
+    WHEN id IN (18, 19) THEN '8539'       -- LED lamps
+    WHEN id = 20 THEN '3214'              -- wall putty
+    WHEN id IN (21, 22) THEN '3209'       -- water-based paints
+    WHEN id = 23 THEN '3208'              -- enamel paint
+    WHEN id IN (24, 25) THEN '2523'       -- cement
+    WHEN id = 26 THEN '7214'              -- TMT bars
+    WHEN id = 27 THEN '7217'              -- binding wire
+    WHEN id = 28 THEN '9017'              -- measuring tape
+    WHEN id = 29 THEN '8202'              -- hacksaw
+    WHEN id = 30 THEN '3919'              -- PTFE tape
+END
+WHERE id BETWEEN 1 AND 30;

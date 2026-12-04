@@ -1,9 +1,9 @@
 //! Product, GST and stock management endpoints for the owner (behind the owner guard).
 //!
 //! GET   /api/products?q=&category=          list, search by name or SKU
-//! POST  /api/products                       add {name, sku, unit, price_paise, gst_rate_bps, stock_qty?, category} -> 201
+//! POST  /api/products                       add {name, sku, unit, price_paise, gst_rate_bps, stock_qty?, category, hsn?} -> 201
 //! GET   /api/products/{id}                  one product
-//! PATCH /api/products/{id}                  change any of {name, unit, price_paise, gst_rate_bps, category}
+//! PATCH /api/products/{id}                  change any of {name, unit, price_paise, gst_rate_bps, category, hsn ("" clears)}
 //! POST  /api/products/{id}/restock          {qty, note?}: goods arrived, add to stock
 //! PUT   /api/products/{id}/stock            {stock_qty, reason}: correct the count
 //! PUT   /api/categories/{category}/gst      {gst_rate_bps}: GST for every product in a category
@@ -191,7 +191,7 @@ mod tests {
     async fn product_crud_restock_stock_and_gst() {
         let app = app("crud").await;
         let new = json!({ "name": "Bib Tap 1/2 inch", "sku": "fit-tap-050", "unit": "pcs",
-                          "price_paise": 35000, "gst_rate_bps": 1800, "category": "fittings" });
+                          "price_paise": 35000, "gst_rate_bps": 1800, "category": "fittings", "hsn": "8481" });
         let (s, p) = call(&app, "POST", "/api/products", Some(new.clone())).await;
         assert_eq!((s, p["sku"].clone(), p["stock_qty"].clone()), (StatusCode::CREATED, json!("FIT-TAP-050"), json!(0)));
         let id = p["id"].as_i64().unwrap();
@@ -202,8 +202,11 @@ mod tests {
         let (_, list) = call(&app, "GET", "/api/products?category=fittings", None).await;
         assert_eq!(list.as_array().unwrap().len(), 6);
 
-        let (s, p) = call(&app, "PATCH", &format!("/api/products/{id}"), Some(json!({ "price_paise": 36000, "gst_rate_bps": 1200 }))).await;
+        assert_eq!(p["hsn"], "8481");
+        let (s, p) = call(&app, "PATCH", &format!("/api/products/{id}"), Some(json!({ "price_paise": 36000, "gst_rate_bps": 1200, "hsn": "84818030" }))).await;
         assert_eq!((s, p["price_paise"].clone(), p["gst_rate_bps"].clone()), (StatusCode::OK, json!(36000), json!(1200)));
+        assert_eq!(p["hsn"], "84818030");
+        assert_eq!(call(&app, "PATCH", &format!("/api/products/{id}"), Some(json!({ "hsn": "12" }))).await.0, StatusCode::BAD_REQUEST);
         // Stock cannot be changed by PATCH; unknown fields are refused.
         assert_eq!(call(&app, "PATCH", &format!("/api/products/{id}"), Some(json!({ "stock_qty": 999 }))).await.0, StatusCode::BAD_REQUEST);
 

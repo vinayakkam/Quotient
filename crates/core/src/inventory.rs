@@ -43,6 +43,9 @@ pub struct NewProduct {
     #[serde(default)]
     pub stock_qty: i64,
     pub category: String,
+    /// HSN code: 4, 6 or 8 digits. Optional.
+    #[serde(default)]
+    pub hsn: Option<String>,
 }
 
 /// Fields to change; absent ones stay as they are. Stock is changed only through
@@ -55,6 +58,8 @@ pub struct ProductPatch {
     pub price_paise: Option<i64>,
     pub gst_rate_bps: Option<i64>,
     pub category: Option<String>,
+    /// New HSN code; `""` removes it.
+    pub hsn: Option<String>,
 }
 
 fn text(field: &str, value: &str, max: usize) -> Result<String, InventoryError> {
@@ -92,6 +97,18 @@ fn gst(bps: i64) -> Result<i64, InventoryError> {
     Ok(bps)
 }
 
+/// HSN codes are 4, 6 or 8 digits; blank means none.
+fn hsn(code: &str) -> Result<Option<String>, InventoryError> {
+    let c: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    if c.is_empty() {
+        return Ok(None);
+    }
+    if !(matches!(c.len(), 4 | 6 | 8) && c.chars().all(|ch| ch.is_ascii_digit())) {
+        return Err(invalid("hsn must be 4, 6 or 8 digits"));
+    }
+    Ok(Some(c))
+}
+
 fn qty(field: &str, q: i64, min: i64) -> Result<i64, InventoryError> {
     if !(min..=MAX_QTY).contains(&q) {
         return Err(invalid(format!("{field} must be between {min} and {MAX_QTY}")));
@@ -107,7 +124,7 @@ pub async fn list_products(
 ) -> Result<Vec<Product>, DbError> {
     let like = search.map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("%{s}%"));
     sqlx::query_as(
-        "SELECT id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category FROM products
+        "SELECT id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn FROM products
          WHERE (?1 IS NULL OR name LIKE ?1 OR sku LIKE ?1)
            AND (?2 IS NULL OR category = ?2)
          ORDER BY category, name",
@@ -120,7 +137,7 @@ pub async fn list_products(
 
 pub async fn get_product(pool: &SqlitePool, id: i64) -> Result<Option<Product>, DbError> {
     sqlx::query_as(
-        "SELECT id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category
+        "SELECT id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn
          FROM products WHERE id = ?",
     )
     .bind(id)
@@ -130,7 +147,7 @@ pub async fn get_product(pool: &SqlitePool, id: i64) -> Result<Option<Product>, 
 
 async fn load(conn: &mut SqliteConnection, id: i64) -> Result<Product, InventoryError> {
     sqlx::query_as(
-        "SELECT id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category
+        "SELECT id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn
          FROM products WHERE id = ?",
     )
     .bind(id)
@@ -149,12 +166,13 @@ pub async fn create_product(pool: &SqlitePool, p: &NewProduct) -> Result<Product
     let unit = text("unit", &p.unit, 16)?;
     let category = text("category", &p.category, 40)?.to_lowercase();
     let (price, gst, stock) = (price(p.price_paise)?, gst(p.gst_rate_bps)?, qty("stock_qty", p.stock_qty, 0)?);
+    let hsn = p.hsn.as_deref().map(hsn).transpose()?.flatten();
 
     let mut tx = pool.begin().await?;
     let product: Product = sqlx::query_as(
-        "INSERT INTO products (name, sku, unit, price_paise, gst_rate_bps, stock_qty, category)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         RETURNING id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category",
+        "INSERT INTO products (name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         RETURNING id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn",
     )
     .bind(&name)
     .bind(&sku)
@@ -163,6 +181,7 @@ pub async fn create_product(pool: &SqlitePool, p: &NewProduct) -> Result<Product
     .bind(gst)
     .bind(stock)
     .bind(&category)
+    .bind(&hsn)
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| if is_unique_violation(&e) { InventoryError::DuplicateSku(sku.clone()) } else { e.into() })?;
@@ -187,28 +206,33 @@ pub async fn update_product(
         .transpose()?;
     let new_price = patch.price_paise.map(price).transpose()?;
     let new_gst = patch.gst_rate_bps.map(gst).transpose()?;
+    // Some(None) clears the HSN code, None leaves it.
+    let new_hsn = patch.hsn.as_deref().map(hsn).transpose()?;
 
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let before = load(&mut tx, id).await?;
     let after: Product = sqlx::query_as(
         "UPDATE products SET name = COALESCE(?, name), unit = COALESCE(?, unit),
                 price_paise = COALESCE(?, price_paise), gst_rate_bps = COALESCE(?, gst_rate_bps),
-                category = COALESCE(?, category)
+                category = COALESCE(?, category),
+                hsn = CASE WHEN ? THEN ? ELSE hsn END
          WHERE id = ?
-         RETURNING id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category",
+         RETURNING id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn",
     )
     .bind(name)
     .bind(unit)
     .bind(new_price)
     .bind(new_gst)
     .bind(category)
+    .bind(new_hsn.is_some())
+    .bind(new_hsn.flatten())
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
 
     let mut changes = serde_json::Map::new();
     let (b, a) = (json!(before), json!(after));
-    for field in ["name", "unit", "price_paise", "gst_rate_bps", "category"] {
+    for field in ["name", "unit", "price_paise", "gst_rate_bps", "category", "hsn"] {
         if b[field] != a[field] {
             changes.insert(field.into(), json!({ "from": b[field], "to": a[field] }));
         }
@@ -305,7 +329,7 @@ pub async fn set_stock(
 async fn set_qty(conn: &mut SqliteConnection, id: i64, qty: i64) -> Result<Product, InventoryError> {
     Ok(sqlx::query_as(
         "UPDATE products SET stock_qty = ? WHERE id = ?
-         RETURNING id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category",
+         RETURNING id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn",
     )
     .bind(qty)
     .bind(id)
@@ -335,6 +359,7 @@ mod tests {
             gst_rate_bps: 1800,
             stock_qty: 12,
             category: "Fittings".into(),
+            hsn: Some("8481 80".into()),
         }
     }
 
@@ -348,6 +373,7 @@ mod tests {
         let pool = db("create").await;
         let p = create_product(&pool, &tap()).await.unwrap();
         assert_eq!((p.sku.as_str(), p.category.as_str(), p.stock_qty), ("FIT-TAP-050", "fittings", 12));
+        assert_eq!(p.hsn.as_deref(), Some("848180"), "spaces dropped");
         assert_eq!(last_action(&pool).await.0, "product.created");
         let found = list_products(&pool, Some("bib tap"), None).await.unwrap();
         assert_eq!(found.iter().map(|p| p.id).collect::<Vec<_>>(), [p.id]);
@@ -366,6 +392,8 @@ mod tests {
             NewProduct { gst_rate_bps: 10_001, ..tap() },
             NewProduct { stock_qty: -5, ..tap() },
             NewProduct { unit: "x".repeat(17), ..tap() },
+            NewProduct { hsn: Some("12345".into()), ..tap() },
+            NewProduct { hsn: Some("39AB".into()), ..tap() },
         ] {
             assert!(matches!(create_product(&pool, &bad).await, Err(InventoryError::Invalid(_))), "{bad:?}");
         }
@@ -386,6 +414,17 @@ mod tests {
             "gst_rate_bps": { "from": 1800, "to": 1200 },
         }));
         assert!(matches!(update_product(&pool, 999, &patch).await, Err(InventoryError::NotFound(999))));
+
+        // HSN: seed has 3917; set, keep when absent, clear with "".
+        assert_eq!(get_product(&pool, 1).await.unwrap().unwrap().hsn.as_deref(), Some("3917"));
+        let set = ProductPatch { hsn: Some("39172310".into()), ..Default::default() };
+        assert_eq!(update_product(&pool, 1, &set).await.unwrap().hsn.as_deref(), Some("39172310"));
+        let other = ProductPatch { name: Some("PVC Pipe 1/2 inch".into()), ..Default::default() };
+        assert_eq!(update_product(&pool, 1, &other).await.unwrap().hsn.as_deref(), Some("39172310"));
+        let clear = ProductPatch { hsn: Some(String::new()), ..Default::default() };
+        assert_eq!(update_product(&pool, 1, &clear).await.unwrap().hsn, None);
+        let bad_hsn = ProductPatch { hsn: Some("1".into()), ..Default::default() };
+        assert!(matches!(update_product(&pool, 1, &bad_hsn).await, Err(InventoryError::Invalid(_))));
         let bad = ProductPatch { gst_rate_bps: Some(-1), ..Default::default() };
         assert!(matches!(update_product(&pool, 1, &bad).await, Err(InventoryError::Invalid(_))));
     }
