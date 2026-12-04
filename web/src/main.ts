@@ -1,6 +1,7 @@
 import "./theme.css";
 import "./theme";
 import "./shell";
+import { icon } from "./shell";
 
 const statusEl = document.querySelector<HTMLSpanElement>("#status")!;
 const form = document.querySelector<HTMLFormElement>("#settings")!;
@@ -29,7 +30,38 @@ function show(text: string, kind: "ok" | "error") {
   message.className = kind;
 }
 
+// Section headers like the mockup: icon tile, title, Ready / Set up badge.
+const SECTION_ICONS: Record<string, Parameters<typeof icon>[0]> = {
+  shop: "store",
+  ai: "sparkle",
+  pay: "rupee",
+  host: "globe",
+  wa: "chat",
+};
+for (const [name, ic] of Object.entries(SECTION_ICONS)) {
+  const status = document.querySelector<HTMLElement>(`[data-status="${name}"]`);
+  const card = status?.closest("section");
+  const h2 = card?.querySelector("h2");
+  if (!card || !h2) continue;
+  const head = document.createElement("div");
+  head.className = "section-head";
+  const tile = document.createElement("span");
+  tile.className = "icon-tile";
+  tile.append(icon(ic));
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  badge.dataset.badge = name;
+  badge.textContent = "Checking";
+  h2.replaceWith(head);
+  head.append(tile, h2, badge);
+}
+
 function sectionStatus(name: string, text: string, ready: boolean) {
+  const badge = document.querySelector<HTMLElement>(`[data-badge="${name}"]`);
+  if (badge) {
+    badge.textContent = ready ? "Ready" : "Set up";
+    badge.className = ready ? "badge" : "badge strong";
+  }
   const el = document.querySelector<HTMLElement>(`[data-status="${name}"]`);
   if (!el) return;
   el.replaceChildren();
@@ -147,6 +179,11 @@ async function loadWhatsApp(check = false) {
   const b = document.createElement("b");
   b.textContent = st.configured ? "Ready. " : "Not set up. ";
   waStatus.append(b, parts.join(" "));
+  const waBadge = document.querySelector<HTMLElement>('[data-badge="wa"]');
+  if (waBadge) {
+    waBadge.textContent = st.configured ? "Ready" : "Optional";
+    waBadge.className = "badge";
+  }
   if (st.account) {
     waShow(st.account.ok ? `Twilio account OK: ${st.account.name}` : `Twilio check failed: ${st.account.error}`,
       st.account.ok ? "ok" : "error");

@@ -171,6 +171,23 @@ th { color: var(--muted); font-weight: 700; font-size: 12px; text-transform: upp
 tr:last-child td { border-bottom: 0; }
 tbody tr:hover td { background: var(--surface); }
 
+/* ---- Section header: icon tile, title, status badge (mockup cards) ---- */
+
+.section-head { display: flex; align-items: center; gap: var(--space-3); }
+.section-head h2 { margin: 0; flex: 1; }
+.icon-tile { display: inline-grid; place-items: center; width: 40px; height: 40px; flex: none; border: var(--edge) solid var(--text); border-radius: var(--radius); background: var(--strong); color: var(--on-strong); box-shadow: 2px 2px 0 var(--shadow); }
+
+/* Owner sign-in dialog (auth.ts). */
+.token-dialog { width: min(420px, calc(100vw - 32px)); padding: var(--space-5); border: var(--edge) solid var(--text); border-radius: var(--radius-lg); background: var(--bg); color: var(--text); box-shadow: 6px 6px 0 var(--shadow); }
+.token-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+.token-dialog h2 { margin: 0 0 var(--space-2); }
+.token-dialog label { display: block; font-weight: 700; margin-top: var(--space-4); }
+.token-dialog input { width: 100%; margin-top: var(--space-1); }
+.token-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-5); }
+
+/* Initials in a circle, for customers. */
+.avatar { display: inline-grid; place-items: center; width: 44px; height: 44px; flex: none; border: var(--edge) solid var(--text); border-radius: 999px; background: var(--surface); font-family: var(--display); font-weight: 700; }
+
 /* ---- Product pictures: photo, or a line icon on a quiet tile ---- */
 
 .thumb { display: inline-grid; place-items: center; flex: none; border: var(--edge) solid var(--text); border-radius: var(--radius); background: var(--surface); color: var(--text); overflow: hidden; }

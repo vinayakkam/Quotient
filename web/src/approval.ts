@@ -276,8 +276,19 @@ async function load() {
   const customerId = enquiry?.customer_id ?? a.payload.customer_id;
   const c = customers.find((x) => x.id === customerId);
 
-  const left = el("div");
-  left.append(el("strong", "", c?.name ?? "Customer"), el("span", "meta", [c?.phone, c?.gstin ? `GSTIN ${c.gstin}` : null].filter(Boolean).join(" · ")));
+  const left = el("div", "person");
+  const name = c?.name ?? "Customer";
+  const initials = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("");
+  const avatar = el("span", "avatar", initials || "?");
+  avatar.setAttribute("aria-hidden", "true");
+  const text = el("div");
+  text.append(el("strong", "", name), el("span", "meta", [c?.phone, c?.gstin ? `GSTIN ${c.gstin}` : null].filter(Boolean).join(" · ")));
+  left.append(avatar, text);
   const right = el("div", "right");
   right.append(el("strong", "", eid ? `Enquiry #${eid}` : ""), el("span", "meta", `Received ${local(a.created_at)}`));
   who.replaceChildren(left, right);
