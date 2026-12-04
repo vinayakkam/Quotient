@@ -45,6 +45,10 @@ cargo run -p quotient-agent --bin quotient-cli -- --enquiry 1
 cargo run -p quotient-agent --bin quotient-cli -- --customer 1 "Need 20 PVC pipe half inch and 30 elbow"
 ```
 
+## Deploy
+
+Web app on Vercel, API through a tunnel to the laptop: [docs/deploy.md](docs/deploy.md). Installs as an app on phones.
+
 ## Team
 
 - P1: Vinayak Kamath
