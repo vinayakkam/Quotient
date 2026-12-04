@@ -314,6 +314,12 @@ async function startCustomer() {
   avatar.textContent = me.shop.name.trim().charAt(0).toUpperCase() || "Q";
   subtitle.textContent = `Hello ${me.customer.name}. Quotes and payment links arrive here.`;
   document.title = `${me.shop.name} chat`;
+  // Opened from the customer portal (P1/T42): a way back to the list of shops.
+  if (new URLSearchParams(location.search).get("from") === "portal") {
+    const back = el("a", "button", "All shops");
+    back.href = "/portal.html";
+    document.querySelector(".chat-head")!.append(back);
+  }
   if (!isInstalled()) {
     const install = el("div", "install-row");
     install.append(installButton("Add this chat to your home screen"));

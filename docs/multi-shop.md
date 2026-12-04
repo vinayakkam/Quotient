@@ -38,3 +38,33 @@ After the switch:
   of the sidebar (phones: More).
 - Settings now belong to the signed-in owner, from any device; the old
   "this computer only" rule and `OWNER_TOKEN` are no longer used.
+
+## Customers: phone login and shop portal
+
+Customers can also have one account for every shop on this Quotient (P1/T42).
+
+- `/login.html#customer`, tab **Customer**: sign in with phone and password, or create an
+  account (name, phone with country code, password of 8 or more characters).
+- `/portal.html` lists every shop with its logo, type and address. **Chat and order**
+  opens that shop's chat (`/chat.html?c=s3-<token>&from=portal`), with an **All shops**
+  link back.
+- Accounts live in the accounts database (`shoppers`, `shopper_sessions`), with the same
+  Argon2id passwords and hashed session tokens as owners, in their own cookie
+  (`quotient_shopper`). An owner's cookie never opens the portal, and a customer's
+  cookie never opens an owner page.
+- The phone number is **not verified** at sign-up. So a portal account never takes over
+  an existing customer at a shop, even one with the same phone: the first time it opens
+  a shop, the shop gets a new customer record tied to that portal account
+  (`customers.portal_shopper_id`, notes "Signed up in the customer portal"). A customer
+  who also talks to the shop on WhatsApp or through a link the owner shared shows up as
+  two customers until phone verification exists.
+
+| Route | Who | Does |
+|---|---|---|
+| `POST /api/shopper/signup` `{name, phone, password}` | anyone | account, signed in |
+| `POST /api/shopper/login` `{phone, password}` | anyone | signs in (rate-limited per phone) |
+| `POST /api/shopper/logout` | customer | ends the session |
+| `GET /api/shopper/me` | customer | `{id, phone, name}` |
+| `GET /api/portal/shops` | customer | every shop: `{id, name, type, address, has_logo}` |
+| `GET /api/portal/shops/{id}/logo` | anyone | the shop's logo |
+| `POST /api/portal/shops/{id}/chat` | customer | `{path}`: this customer's chat link at that shop |

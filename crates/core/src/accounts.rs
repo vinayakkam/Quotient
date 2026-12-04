@@ -31,6 +31,20 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash  TEXT NOT NULL,
     created_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- Customers who sign in with their phone to reach any shop on this Quotient.
+CREATE TABLE IF NOT EXISTS shoppers (
+    id             INTEGER PRIMARY KEY,
+    phone          TEXT NOT NULL UNIQUE,
+    name           TEXT NOT NULL,
+    password_hash  TEXT NOT NULL,
+    created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS shopper_sessions (
+    token_sha256  TEXT PRIMARY KEY,
+    shopper_id    INTEGER NOT NULL REFERENCES shoppers(id) ON DELETE CASCADE,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    expires_at    TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (
     token_sha256  TEXT PRIMARY KEY,
     user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -55,6 +69,14 @@ pub enum AccountError {
     EmailTaken,
     #[error("wrong email or password")]
     BadLogin,
+    #[error("enter a phone number with country code, e.g. +91 98200 11001")]
+    BadPhone,
+    #[error("an account with this phone number already exists")]
+    PhoneTaken,
+    #[error("wrong phone number or password")]
+    BadShopperLogin,
+    #[error("enter your name")]
+    NoName,
     #[error("password hashing failed")]
     Hash,
     #[error(transparent)]
@@ -244,6 +266,90 @@ pub async fn remove_shop(pool: &SqlitePool, id: i64) -> Result<(), DbError> {
     Ok(())
 }
 
+/// A customer signed in with their phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
+pub struct Shopper {
+    pub id: i64,
+    pub phone: String,
+    pub name: String,
+}
+
+fn random_token() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub async fn add_shopper(pool: &SqlitePool, phone: &str, name: &str, password: &str) -> Result<Shopper, AccountError> {
+    let phone = crate::customer::normalize_phone(phone).filter(|p| p.starts_with('+')).ok_or(AccountError::BadPhone)?;
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 80 {
+        return Err(AccountError::NoName);
+    }
+    let hash = hash_password(password)?;
+    let row = crate::db::query_as::<Shopper>(
+        "INSERT INTO shoppers (phone, name, password_hash) VALUES (?, ?, ?) RETURNING id, phone, name",
+    )
+    .bind(&phone)
+    .bind(name)
+    .bind(&hash)
+    .fetch_one(pool)
+    .await;
+    match row {
+        Ok(s) => Ok(s),
+        Err(DbError::Database(e)) if e.is_unique_violation() => Err(AccountError::PhoneTaken),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Same cost for an unknown phone as for a wrong password.
+pub async fn verify_shopper(pool: &SqlitePool, phone: &str, password: &str) -> Result<i64, AccountError> {
+    let phone = crate::customer::normalize_phone(phone).unwrap_or_default();
+    let row: Option<(i64, String)> = crate::db::query_as("SELECT id, password_hash FROM shoppers WHERE phone = ?")
+        .bind(&phone)
+        .fetch_optional(pool)
+        .await?;
+    static DUMMY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let dummy = DUMMY.get_or_init(|| hash_password("placeholder password").unwrap_or_default());
+    let (id, hash) = row.unwrap_or((0, dummy.clone()));
+    let ok = PasswordHash::new(&hash)
+        .map(|h| Argon2::default().verify_password(password.as_bytes(), &h).is_ok())
+        .unwrap_or(false);
+    if ok && id != 0 { Ok(id) } else { Err(AccountError::BadShopperLogin) }
+}
+
+pub async fn new_shopper_session(pool: &SqlitePool, shopper_id: i64) -> Result<String, DbError> {
+    let token = random_token();
+    crate::db::query("INSERT INTO shopper_sessions (token_sha256, shopper_id, expires_at) VALUES (?, ?, datetime('now', ?))")
+        .bind(sha256_hex(&token))
+        .bind(shopper_id)
+        .bind(format!("+{SESSION_DAYS} days"))
+        .execute(pool)
+        .await?;
+    Ok(token)
+}
+
+pub async fn shopper_session(pool: &SqlitePool, token: &str) -> Result<Option<Shopper>, DbError> {
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(None);
+    }
+    crate::db::query_as(
+        "SELECT s.id, s.phone, s.name FROM shopper_sessions x JOIN shoppers s ON s.id = x.shopper_id
+         WHERE x.token_sha256 = ? AND x.expires_at > datetime('now')",
+    )
+    .bind(sha256_hex(token))
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn end_shopper_session(pool: &SqlitePool, token: &str) -> Result<(), DbError> {
+    crate::db::query("DELETE FROM shopper_sessions WHERE token_sha256 = ? OR expires_at <= datetime('now')")
+        .bind(sha256_hex(token))
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn rename_shop(pool: &SqlitePool, id: i64, name: &str) -> Result<(), DbError> {
     crate::db::query("UPDATE shops SET name = ? WHERE id = ?").bind(name.trim()).bind(id).execute(pool).await?;
     Ok(())
@@ -285,6 +391,23 @@ mod tests {
         assert!(session(&db, &"0".repeat(64)).await.unwrap().is_none());
         end_session(&db, &token).await.unwrap();
         assert!(session(&db, &token).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn shoppers_sign_up_and_in_with_their_phone() {
+        let db = pool("shoppers").await;
+        let s = add_shopper(&db, "+91 98200 11001", " Ramesh ", "long enough").await.unwrap();
+        assert_eq!((s.phone.as_str(), s.name.as_str()), ("+919820011001", "Ramesh"));
+        assert!(matches!(add_shopper(&db, "+919820011001", "Again", "long enough").await, Err(AccountError::PhoneTaken)));
+        assert!(matches!(add_shopper(&db, "98200 11001", "No code", "long enough").await, Err(AccountError::BadPhone)));
+        assert_eq!(verify_shopper(&db, "+91-98200-11001", "long enough").await.unwrap(), s.id);
+        assert!(matches!(verify_shopper(&db, "+919820011001", "wrong one!").await, Err(AccountError::BadShopperLogin)));
+        let token = new_shopper_session(&db, s.id).await.unwrap();
+        assert_eq!(shopper_session(&db, &token).await.unwrap().unwrap().id, s.id);
+        // A shopper token is not an owner session.
+        assert!(session(&db, &token).await.unwrap().is_none());
+        end_shopper_session(&db, &token).await.unwrap();
+        assert!(shopper_session(&db, &token).await.unwrap().is_none());
     }
 
     #[tokio::test]

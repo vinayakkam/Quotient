@@ -25,6 +25,7 @@ function select(tab: HTMLButtonElement) {
 }
 tabs.forEach((t) => t.addEventListener("click", () => select(t)));
 if (location.hash === "#signup") select(tabs[1]);
+if (location.hash === "#customer") select(tabs[2]);
 
 /// Only same-site paths, so a crafted ?next= cannot send the owner to another site.
 /// Browsers read "/\\evil.com" like "//evil.com", so the path is resolved and its origin
@@ -74,7 +75,13 @@ async function uploadLogo() {
   if (!res.ok) throw new Error("the shop was created, but the logo was not saved; add it in Settings");
 }
 
-async function post(path: string, body: unknown, button: HTMLButtonElement, after?: () => Promise<void>) {
+async function post(
+  path: string,
+  body: unknown,
+  button: HTMLButtonElement,
+  after?: () => Promise<void>,
+  to: () => string = next,
+) {
   button.disabled = true;
   say("Please wait...", false);
   try {
@@ -90,13 +97,13 @@ async function post(path: string, body: unknown, button: HTMLButtonElement, afte
         await after();
       } catch (err) {
         say((err as Error).message);
-        setTimeout(() => (location.href = next()), 2500);
+        setTimeout(() => (location.href = to()), 2500);
         return;
       }
     }
     // A new sign-in may be a different shop: drop the last one's offline copies.
     clearOffline();
-    location.href = next();
+    location.href = to();
   } catch (err) {
     say((err as Error).message);
     button.disabled = false;
@@ -125,6 +132,37 @@ document.querySelector<HTMLFormElement>("#form-signup")!.addEventListener("submi
     },
     (e.target as HTMLFormElement).querySelector("button[type=submit]")!,
     uploadLogo,
+  );
+});
+
+// Customers (P1/T42): phone and password, then the portal of all shops.
+let creating = false;
+const customerSwitch = document.querySelector<HTMLButtonElement>("#customer-switch")!;
+customerSwitch.addEventListener("click", () => {
+  creating = !creating;
+  document.querySelector<HTMLElement>("#customer-name-row")!.hidden = !creating;
+  document.querySelector<HTMLInputElement>("#customer-name")!.required = creating;
+  document.querySelector<HTMLInputElement>("#customer-password")!.autocomplete = creating ? "new-password" : "current-password";
+  document.querySelector<HTMLButtonElement>("#customer-submit")!.textContent = creating ? "Create account" : "Sign in";
+  customerSwitch.textContent = creating ? "Already have an account? Sign in" : "New customer? Create an account";
+  document.querySelector<HTMLElement>("#customer-intro")!.textContent = creating
+    ? "One account works with every shop on Quotient. Password: 8 or more characters."
+    : "Sign in with your phone to order from any shop on Quotient.";
+  say("", false);
+});
+
+document.querySelector<HTMLFormElement>("#form-customer")!.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const v = (id: string) => document.querySelector<HTMLInputElement>(id)!.value;
+  const phone = v("#customer-phone");
+  const password = v("#customer-password");
+  const body = creating ? { name: v("#customer-name"), phone, password } : { phone, password };
+  post(
+    creating ? "/api/shopper/signup" : "/api/shopper/login",
+    body,
+    document.querySelector<HTMLButtonElement>("#customer-submit")!,
+    undefined,
+    () => "/portal.html",
   );
 });
 
