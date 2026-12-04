@@ -21,6 +21,7 @@ pub mod order;
 pub mod payment;
 pub mod pdf;
 pub mod quote;
+pub mod search;
 pub mod settings;
 
 pub use sqlx::Error as DbError;
