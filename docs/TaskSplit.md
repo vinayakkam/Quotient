@@ -27,6 +27,7 @@ Rules:
 | P1/T13 | Timestamps on agent steps for time-saved metric | `p1/t13-step-timestamps` | P1/T3 |
 | P1/T14 | Minimal chat simulator page (customer side) | `p1/t14-chat-ui` | P1/T9 |
 | P1/T15 | *Stretch:* WhatsApp sandbox and voice input | `p1/t15-whatsapp-voice` | P1/T10 |
+| P1/T16 | Settings panel: Groq key and model, shop UPI id and name, saved in the DB without editing `.env` (local machine only) | `p1/t16-settings-panel` | P1/T10, P2/T9 |
 
 ## P2 — Kashish R Shetty
 
