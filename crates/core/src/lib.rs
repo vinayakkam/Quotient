@@ -11,6 +11,7 @@ pub mod chat;
 pub mod customer;
 pub mod enquiry;
 pub mod followup;
+pub mod gstin;
 pub mod metrics;
 pub mod order;
 pub mod payment;
@@ -31,7 +32,33 @@ pub async fn connect(url: &str) -> Result<SqlitePool, DbError> {
         .foreign_keys(true);
     let pool = SqlitePoolOptions::new().connect_with(opts).await?;
     sqlx::raw_sql(SCHEMA).execute(&pool).await?;
+    migrate(&pool).await?;
     Ok(pool)
+}
+
+/// Columns added after the first release. `CREATE TABLE IF NOT EXISTS` leaves an existing
+/// table as it is, so each new column is added here when it is missing.
+async fn migrate(pool: &SqlitePool) -> Result<(), DbError> {
+    let added = [(
+        "customers",
+        "gstin",
+        "ALTER TABLE customers ADD COLUMN gstin TEXT",
+    )];
+    for (table, column, alter) in added {
+        let (present,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?",
+        )
+        .bind(table)
+        .bind(column)
+        .fetch_one(pool)
+        .await?;
+        if present == 0 {
+            sqlx::raw_sql(alter)
+                .execute(pool)
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 /// Load the demo catalog, customers and enquiries. No-op unless both `products` and
@@ -102,6 +129,32 @@ mod tests {
         .execute(&pool)
         .await;
         assert!(neg.is_err());
+    }
+
+    #[tokio::test]
+    async fn adds_new_columns_to_an_existing_database() {
+        let path = std::env::temp_dir().join(format!("quotient-migrate-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let url = format!("sqlite://{}", path.display());
+        {
+            let opts = SqliteConnectOptions::from_str(&url).unwrap().create_if_missing(true);
+            let old = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
+            sqlx::raw_sql(
+                "CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+                 phone TEXT UNIQUE, notes TEXT);
+                 INSERT INTO customers (name) VALUES ('Old');",
+            )
+            .execute(&old)
+            .await
+            .unwrap();
+            old.close().await;
+        }
+        let pool = connect(&url).await.unwrap();
+        assert!(customer::set_gstin(&pool, 1, Some("27AAPFU0939F1ZV")).await.unwrap());
+        let c = customer::get_customer(&pool, 1).await.unwrap().unwrap();
+        assert_eq!(c.gstin.as_deref(), Some("27AAPFU0939F1ZV"));
+        // Running it again changes nothing.
+        migrate(&pool).await.unwrap();
     }
 
     #[tokio::test]
