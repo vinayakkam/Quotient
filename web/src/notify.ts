@@ -6,7 +6,6 @@ type Pending = { id: number; action_type: string; payload: { quote?: { total_pai
 
 const POLL_MS = 10_000;
 const SEEN_KEY = "quotient_seen_approval";
-const TOKEN_KEY = "quotient_owner_token";
 
 const LABELS: Record<string, string> = {
   send_quote: "Quote to approve",
@@ -31,14 +30,11 @@ function write(key: string, value: string) {
   }
 }
 
-/// Plain fetch with the saved owner token: a background poll must never pop up the
-/// token prompt (the page's own requests do that).
+/// Plain fetch with the session cookie: a background poll never redirects; the page's own
+/// requests send the owner to sign in.
 async function pending(): Promise<Pending[] | null> {
-  const headers: Record<string, string> = {};
-  const token = read(TOKEN_KEY);
-  if (token) headers.authorization = `Bearer ${token}`;
   try {
-    const res = await fetch("/api/approvals?status=pending", { headers });
+    const res = await fetch("/api/approvals?status=pending", { credentials: "same-origin" });
     return res.ok ? ((await res.json()) as Pending[]) : null;
   } catch {
     return null;

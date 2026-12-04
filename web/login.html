@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/theme.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <title>Sign in · Quotient</title>
+    <style>
+      body { max-width: none; min-height: 100dvh; display: grid; place-items: center; padding: var(--space-4); }
+      .auth { width: min(420px, 100%); }
+      .brand { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-5); }
+      .brand .mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 11px; background: var(--strong); color: var(--on-strong); font-family: var(--display); font-weight: 700; font-size: 24px; box-shadow: 3px 3px 0 var(--muted); }
+      .brand h1 { margin: 0; font-size: 28px; }
+      .brand p { margin: 0; color: var(--muted); font-size: 14px; }
+      .tabs { display: flex; width: 100%; margin-bottom: var(--space-4); }
+      .tabs button { flex: 1; }
+      label { display: block; font-weight: 700; margin-top: var(--space-4); }
+      input[type="email"], input[type="password"], input[type="text"] { width: 100%; margin-top: var(--space-1); }
+      .check { display: flex; align-items: center; gap: var(--space-2); font-weight: 400; }
+      .check input { min-height: auto; width: 18px; height: 18px; }
+      .submit { width: 100%; margin-top: var(--space-5); }
+      .logo-pick { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-1); flex-wrap: wrap; }
+      .logo-pick input { flex: 1; min-width: 0; }
+      .logo-preview { display: grid; place-items: center; width: 96px; height: 52px; flex: none; border: var(--edge) dashed var(--control); border-radius: var(--radius); background: #fff; color: #5c5c5c; font-size: 12px; overflow: hidden; }
+      .logo-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
+      #msg { min-height: 1.4em; margin: var(--space-3) 0 0; }
+      .hint { font-size: 13px; color: var(--muted); margin: var(--space-2) 0 0; }
+    </style>
+  </head>
+  <body>
+    <main class="auth">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">Q</span>
+        <div>
+          <h1>Quotient</h1>
+          <p>AI operations copilot for your shop</p>
+        </div>
+      </div>
+      <section class="card">
+        <div class="tabs" role="tablist" aria-label="Sign in or create a shop">
+          <button role="tab" id="tab-login" aria-selected="true" aria-controls="form-login">Sign in</button>
+          <button role="tab" id="tab-signup" aria-selected="false" aria-controls="form-signup" tabindex="-1">Create a shop</button>
+        </div>
+
+        <form id="form-login" role="tabpanel" aria-labelledby="tab-login">
+          <label for="login-email">Email</label>
+          <input id="login-email" type="email" autocomplete="username" required />
+          <label for="login-password">Password</label>
+          <input id="login-password" type="password" autocomplete="current-password" required />
+          <button class="primary submit" type="submit">Sign in</button>
+        </form>
+
+        <form id="form-signup" role="tabpanel" aria-labelledby="tab-signup" hidden>
+          <label for="shop-name">Shop name</label>
+          <input id="shop-name" type="text" autocomplete="organization" required placeholder="Patil Hardware" />
+          <label for="signup-email">Your email</label>
+          <input id="signup-email" type="email" autocomplete="username" required />
+          <label for="signup-password">Password (8 or more characters)</label>
+          <input id="signup-password" type="password" autocomplete="new-password" minlength="8" required />
+          <label for="logo">Shop logo (optional)</label>
+          <div class="logo-pick">
+            <span class="logo-preview" id="logo-preview">No logo</span>
+            <input id="logo" type="file" accept="image/png,image/jpeg,image/webp" />
+          </div>
+          <p class="hint">Printed on your quotes and tax invoices. You can change it later in Settings.</p>
+          <label class="check"><input id="demo" type="checkbox" checked /> Start with a demo catalogue and customers</label>
+          <p class="hint">Each shop's customers, products, quotes and settings are kept apart from every other shop.</p>
+          <button class="primary submit" type="submit">Create shop</button>
+        </form>
+        <p id="msg" role="status"></p>
+      </section>
+    </main>
+    <script type="module" src="/src/login.ts"></script>
+  </body>
+</html>

@@ -118,6 +118,8 @@ nav a[aria-current="page"] { color: var(--text); font-weight: 700; border-bottom
 input, select, textarea, button { font: inherit; font-size: 15px; padding: 8px 12px; border-radius: var(--radius); min-height: 40px; }
 input, select, textarea { color: var(--text); background: var(--bg); border: 1.5px solid var(--control); }
 input:focus, select:focus, textarea:focus { border-color: var(--text); box-shadow: 3px 3px 0 var(--shadow); outline: none; }
+/* Checkboxes, radios and sliders in the monochrome palette, not the browser's blue. */
+input, progress { accent-color: var(--text); }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 input:hover, select:hover, textarea:hover { border-color: var(--text); }
 [aria-invalid="true"] { border-color: var(--text); border-width: 2px; }

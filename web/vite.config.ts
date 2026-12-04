@@ -15,6 +15,7 @@ export default defineConfig({
         orders: resolve(__dirname, "orders.html"),
         customers: resolve(__dirname, "customers.html"),
         approval: resolve(__dirname, "approval.html"),
+        login: resolve(__dirname, "login.html"),
         editQuote: resolve(__dirname, "edit-quote.html"),
         catalog: resolve(__dirname, "catalog.html"),
         database: resolve(__dirname, "database.html"),
