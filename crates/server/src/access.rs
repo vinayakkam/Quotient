@@ -41,9 +41,9 @@ fn is_loopback_name(name: &str) -> bool {
     matches!(name, "localhost" | "127.0.0.1" | "::1")
 }
 
-/// Routes anyone may call: the health check, and Twilio's webhook (it checks Twilio's
-/// own signature instead).
-const PUBLIC_PATHS: [&str; 2] = ["/api/health", "/api/whatsapp/webhook"];
+/// Routes anyone may call: the health check, and the WhatsApp webhooks (Twilio and Meta;
+/// each checks its provider's own signature instead).
+const PUBLIC_PATHS: [&str; 3] = ["/api/health", "/api/whatsapp/webhook", "/api/whatsapp/meta"];
 
 /// Customer chat links: each handler checks the link token in the path itself.
 const CUSTOMER_PREFIX: &str = "/api/c/";

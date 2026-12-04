@@ -14,8 +14,8 @@ type Settings = Record<string, Field>;
 
 const KEY = "groq_api_key";
 // Secrets are never sent back by the server; their fields stay empty unless replaced.
-const SECRETS = [KEY, "twilio_auth_token"];
-const PLAIN = ["groq_model", "shop_upi_id", "shop_name", "shop_address", "shop_gstin", "twilio_account_sid", "twilio_whatsapp_from", "public_base_url", "public_app_url"];
+const SECRETS = [KEY, "twilio_auth_token", "meta_access_token", "meta_app_secret", "meta_verify_token"];
+const PLAIN = ["groq_model", "shop_upi_id", "shop_name", "shop_address", "shop_gstin", "twilio_account_sid", "twilio_whatsapp_from", "public_base_url", "public_app_url", "meta_phone_number_id"];
 
 fetch("/api/health")
   .then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
@@ -159,6 +159,8 @@ const waTo = document.querySelector<HTMLInputElement>("#wa-to")!;
 
 type WaStatus = {
   configured: boolean;
+  provider: "meta" | "twilio" | null;
+  meta: { configured: boolean; missing: string[]; webhook_url: string | null };
   missing: string[];
   webhook_url: string | null;
   public_url_is_https: boolean;
@@ -173,8 +175,17 @@ function waShow(text: string, kind: "ok" | "error") {
 async function loadWhatsApp(check = false) {
   const res = await fetch(`/api/whatsapp/status${check ? "?check=true" : ""}`);
   const st = (await res.json()) as WaStatus;
-  const parts = [st.configured ? "Configured." : `Missing: ${st.missing.join(", ").replaceAll("_", " ")}.`];
-  if (st.webhook_url) parts.push(`Webhook URL for Twilio: ${st.webhook_url}`);
+  const parts: string[] = [];
+  if (st.provider === "meta") {
+    parts.push("Using Meta's Cloud API.");
+    if (st.meta.webhook_url) parts.push(`Callback URL for Meta: ${st.meta.webhook_url}`);
+  } else if (st.provider === "twilio") {
+    parts.push("Using Twilio.");
+    if (st.webhook_url) parts.push(`Webhook URL for Twilio: ${st.webhook_url}`);
+  } else {
+    parts.push(`Meta needs: ${st.meta.missing.join(", ").replaceAll("_", " ")}. Or fill in Twilio.`);
+    if (st.meta.webhook_url) parts.push(`Callback URL for Meta: ${st.meta.webhook_url}`);
+  }
   if (!st.public_url_is_https) parts.push("The public URL must start with https://.");
   waStatus.replaceChildren();
   const b = document.createElement("b");
@@ -186,7 +197,7 @@ async function loadWhatsApp(check = false) {
     waBadge.className = "badge";
   }
   if (st.account) {
-    waShow(st.account.ok ? `Twilio account OK: ${st.account.name}` : `Twilio check failed: ${st.account.error}`,
+    waShow(st.account.ok ? `Connection OK: ${st.account.name}` : `Check failed: ${st.account.error}`,
       st.account.ok ? "ok" : "error");
   } else if (check) {
     waShow("Fill in all four WhatsApp settings first.", "error");

@@ -66,7 +66,7 @@ Web app on Vercel, API through a tunnel to the laptop: [docs/deploy.md](docs/dep
 
 ## WhatsApp (optional, Twilio sandbox)
 
-Full guide with troubleshooting: [docs/whatsapp.md](docs/whatsapp.md).
+Two ways: [Meta Cloud API](docs/whatsapp-meta.md) (recommended, free two-way test number) or [Twilio](docs/whatsapp.md).
 
 1. Expose the server with a tunnel, e.g. `ngrok http 3000`.
 2. In the settings panel (`http://localhost:5173/`) fill in the Twilio account SID, auth token, WhatsApp sender (`whatsapp:+14155238886` for the sandbox) and the tunnel's https URL.

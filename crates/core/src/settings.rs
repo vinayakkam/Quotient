@@ -21,11 +21,20 @@ pub const TWILIO_WHATSAPP_FROM: &str = "twilio_whatsapp_from";
 /// Public https URL of this server (e.g. an ngrok tunnel) that Twilio calls; needed to
 /// check Twilio's request signature.
 pub const PUBLIC_BASE_URL: &str = "public_base_url";
+/// Meta WhatsApp Cloud API: an alternative to Twilio, used when all four are set.
+/// Phone number ID of the WhatsApp sender (Meta App Dashboard, WhatsApp, API Setup).
+pub const META_PHONE_NUMBER_ID: &str = "meta_phone_number_id";
+/// Access token for sending (temporary from API Setup, or a system user token).
+pub const META_ACCESS_TOKEN: &str = "meta_access_token";
+/// App Secret (App settings, Basic): checks the X-Hub-Signature-256 of each webhook call.
+pub const META_APP_SECRET: &str = "meta_app_secret";
+/// Any string the owner picks and also types into the Meta webhook settings.
+pub const META_VERIFY_TOKEN: &str = "meta_verify_token";
 /// Public address of the web app (the Vercel URL), used in customer chat links.
 pub const PUBLIC_APP_URL: &str = "public_app_url";
 
 /// Every setting the panel edits, with the environment variable it overrides.
-pub const KEYS: [(&str, &str); 11] = [
+pub const KEYS: [(&str, &str); 15] = [
     (GROQ_API_KEY, "GROQ_API_KEY"),
     (GROQ_MODEL, "GROQ_MODEL"),
     (SHOP_UPI_ID, "SHOP_UPI_ID"),
@@ -37,10 +46,14 @@ pub const KEYS: [(&str, &str); 11] = [
     (TWILIO_WHATSAPP_FROM, "TWILIO_WHATSAPP_FROM"),
     (PUBLIC_BASE_URL, "PUBLIC_BASE_URL"),
     (PUBLIC_APP_URL, "PUBLIC_APP_URL"),
+    (META_PHONE_NUMBER_ID, "META_PHONE_NUMBER_ID"),
+    (META_ACCESS_TOKEN, "META_ACCESS_TOKEN"),
+    (META_APP_SECRET, "META_APP_SECRET"),
+    (META_VERIFY_TOKEN, "META_VERIFY_TOKEN"),
 ];
 
 /// Settings never returned in full by the API (only their last 4 characters).
-pub const SECRETS: [&str; 2] = [GROQ_API_KEY, TWILIO_AUTH_TOKEN];
+pub const SECRETS: [&str; 5] = [GROQ_API_KEY, TWILIO_AUTH_TOKEN, META_ACCESS_TOKEN, META_APP_SECRET, META_VERIFY_TOKEN];
 
 /// WhatsApp through Twilio, when all of it is configured.
 #[derive(Debug, Clone)]
@@ -66,6 +79,33 @@ pub async fn twilio(pool: &SqlitePool) -> Result<Option<Twilio>, DbError> {
         auth_token: token.0,
         whatsapp_from: from.0,
         public_base_url: base.0,
+    }))
+}
+
+/// WhatsApp through Meta's Cloud API, when all of it is configured.
+#[derive(Debug, Clone)]
+pub struct Meta {
+    pub phone_number_id: String,
+    pub access_token: String,
+    pub app_secret: String,
+    pub verify_token: String,
+}
+
+pub async fn meta(pool: &SqlitePool) -> Result<Option<Meta>, DbError> {
+    let get = |key, env| lookup(pool, key, env);
+    let (Some(id), Some(token), Some(secret), Some(verify)) = (
+        get(META_PHONE_NUMBER_ID, "META_PHONE_NUMBER_ID").await?,
+        get(META_ACCESS_TOKEN, "META_ACCESS_TOKEN").await?,
+        get(META_APP_SECRET, "META_APP_SECRET").await?,
+        get(META_VERIFY_TOKEN, "META_VERIFY_TOKEN").await?,
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(Meta {
+        phone_number_id: id.0,
+        access_token: token.0,
+        app_secret: secret.0,
+        verify_token: verify.0,
     }))
 }
 

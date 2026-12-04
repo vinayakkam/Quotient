@@ -207,15 +207,39 @@ async fn status(
         .map(|b| format!("{}{PATH}", b.trim_end_matches('/')));
     let https = base.as_deref().is_none_or(|b| b.starts_with("https://"));
     let twilio = settings::twilio(&s.db).await?;
-    let account = match (&twilio, q.check) {
-        (Some(t), true) => Some(match account_check(&twilio_base(), t).await {
+    let meta_now = settings::meta(&s.db).await?;
+    let account = match (&meta_now, &twilio, q.check) {
+        (Some(m), _, true) => Some(match crate::meta_whatsapp::phone_check(&crate::meta_whatsapp::graph_base(), m).await {
+            Ok(name) => json!({ "ok": true, "name": format!("Meta, {name}") }),
+            Err(e) => json!({ "ok": false, "error": e }),
+        }),
+        (None, Some(t), true) => Some(match account_check(&twilio_base(), t).await {
             Ok(name) => json!({ "ok": true, "name": name }),
             Err(e) => json!({ "ok": false, "error": e }),
         }),
         _ => None,
     };
+    let meta = settings::meta(&s.db).await?;
+    let mut meta_missing = Vec::new();
+    for (key, env) in [
+        (settings::META_PHONE_NUMBER_ID, "META_PHONE_NUMBER_ID"),
+        (settings::META_ACCESS_TOKEN, "META_ACCESS_TOKEN"),
+        (settings::META_APP_SECRET, "META_APP_SECRET"),
+        (settings::META_VERIFY_TOKEN, "META_VERIFY_TOKEN"),
+    ] {
+        if settings::lookup(&s.db, key, env).await?.is_none() {
+            meta_missing.push(key);
+        }
+    }
+    let provider = if meta.is_some() { Some("meta") } else if twilio.is_some() { Some("twilio") } else { None };
     Ok(Json(json!({
-        "configured": twilio.is_some(),
+        "configured": twilio.is_some() || meta.is_some(),
+        "provider": provider,
+        "meta": {
+            "configured": meta.is_some(),
+            "missing": meta_missing,
+            "webhook_url": base.as_deref().map(|b| format!("{}{}", b.trim_end_matches('/'), crate::meta_whatsapp::PATH)),
+        },
         "missing": missing,
         "webhook_url": webhook_url,
         "public_url_is_https": https,
@@ -266,16 +290,18 @@ async fn test_message(
                 "give the number with country code, e.g. +919820011001".into(),
             )
         })?;
-    let twilio = settings::twilio(&s.db).await?.ok_or_else(|| {
-        ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "WhatsApp is not configured: fill in all four WhatsApp settings".into(),
-        )
-    })?;
     let text = "Quotient test message: WhatsApp is connected.";
-    deliver(&twilio_base(), &twilio, &to, text)
-        .await
-        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e))?;
+    let sent = match (settings::meta(&s.db).await?, settings::twilio(&s.db).await?) {
+        (Some(meta), _) => crate::meta_whatsapp::deliver(&crate::meta_whatsapp::graph_base(), &meta, &to, text).await,
+        (None, Some(twilio)) => deliver(&twilio_base(), &twilio, &to, text).await,
+        (None, None) => {
+            return Err(ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "WhatsApp is not configured: fill in the Meta or the Twilio settings".into(),
+            ));
+        }
+    };
+    sent.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e))?;
     Ok(Json(json!({ "sent": true, "to": format!("whatsapp:{to}") })))
 }
 
@@ -299,13 +325,15 @@ async fn deliver(base: &str, twilio: &Twilio, phone: &str, text: &str) -> Result
     }
 }
 
-/// Send `text` to the customer's WhatsApp, if Twilio is configured and the customer has a
+/// Send `text` to the customer's WhatsApp, if Meta or Twilio is configured and the customer has a
 /// phone number. Failures are audited, not returned: the quote already went to the chat.
 pub async fn send(db: &SqlitePool, customer_id: i64, text: &str) {
     let result = async {
-        let Some(twilio) = settings::twilio(db).await.map_err(|e| e.to_string())? else {
+        let meta = settings::meta(db).await.map_err(|e| e.to_string())?;
+        let twilio = settings::twilio(db).await.map_err(|e| e.to_string())?;
+        if meta.is_none() && twilio.is_none() {
             return Ok(None);
-        };
+        }
         let Some(phone) = customer::get_customer(db, customer_id)
             .await
             .map_err(|e| e.to_string())?
@@ -313,7 +341,12 @@ pub async fn send(db: &SqlitePool, customer_id: i64, text: &str) {
         else {
             return Ok(None);
         };
-        deliver(&twilio_base(), &twilio, &phone, text).await.map(Some)
+        // Meta's Cloud API when it is set up, else Twilio.
+        match (meta, twilio) {
+            (Some(meta), _) => crate::meta_whatsapp::deliver(&crate::meta_whatsapp::graph_base(), &meta, &phone, text).await.map(Some),
+            (None, Some(twilio)) => deliver(&twilio_base(), &twilio, &phone, text).await.map(Some),
+            (None, None) => Ok(None),
+        }
     }
     .await;
     let (action, details) = match result {
