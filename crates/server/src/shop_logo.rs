@@ -31,7 +31,7 @@ pub fn router(db: SqlitePool) -> Router {
 impl From<LogoError> for ApiError {
     fn from(e: LogoError) -> Self {
         match e {
-            LogoError::NotJpeg => ApiError(StatusCode::UNSUPPORTED_MEDIA_TYPE, e.to_string()),
+            LogoError::NotImage => ApiError(StatusCode::UNSUPPORTED_MEDIA_TYPE, e.to_string()),
             LogoError::TooLarge => ApiError(StatusCode::PAYLOAD_TOO_LARGE, e.to_string()),
             LogoError::Db(db) => db.into(),
         }
@@ -39,16 +39,16 @@ impl From<LogoError> for ApiError {
 }
 
 async fn read(State(db): State<SqlitePool>) -> Result<Response, ApiError> {
-    let jpeg = logo::get(&db)
+    let img = logo::get(&db)
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no logo uploaded".into()))?;
     Ok((
         [
-            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CONTENT_TYPE, img.content_type),
             (header::CACHE_CONTROL, "private, no-cache"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
-        jpeg.bytes,
+        img.bytes,
     )
         .into_response())
 }
