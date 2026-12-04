@@ -21,6 +21,7 @@ mod chat;
 #[cfg(test)]
 mod e2e;
 mod enquiries;
+mod limit;
 mod settings_api;
 mod whatsapp;
 mod scheduler;
