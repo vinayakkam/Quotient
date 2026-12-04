@@ -1,12 +1,19 @@
 /* Quotient design tokens and components (docs/ui.md §2).
    Monochrome: black, white and greys only. Status is shown with words, fill and
    outline, never with colour. Pages use these variables and classes, never raw colours.
-   Theme: follows the system unless <html data-theme="light|dark"> is set (theme.ts). */
+   Theme: follows the system unless <html data-theme="light|dark"> is set (theme.ts).
+   Look (P1/T34): the mockup's bold style in black and white: 2px edges, hard offset
+   shadows, a display face for headings, white cards on a light grey page. */
+
+@import "@fontsource-variable/space-grotesk";
 
 :root {
   color-scheme: light;
+  /* --page behind everything; --bg for cards, bars and inputs; --surface for quiet fills. */
+  --page: #f1f1ee;
   --bg: #ffffff;
-  --surface: #f5f5f5;
+  --surface: #f3f3f1;
+  --shadow: #0a0a0a;
   --text: #0a0a0a;
   --muted: #5c5c5c;
   --border: #d4d4d4;
@@ -15,7 +22,10 @@
   --strong: #0a0a0a;
   --on-strong: #ffffff;
 
-  --radius: 8px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --edge: 2px;
+  --display: "Space Grotesk Variable", "Space Grotesk", var(--font);
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -41,8 +51,10 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #000000;
-    --surface: #111111;
+    --page: #000000;
+    --bg: #0d0d0d;
+    --surface: #181818;
+    --shadow: #d4d4d4;
     --text: #f5f5f5;
     --muted: #a3a3a3;
     --border: #2e2e2e;
@@ -54,8 +66,10 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #000000;
-  --surface: #111111;
+  --page: #000000;
+  --bg: #0d0d0d;
+  --surface: #181818;
+  --shadow: #d4d4d4;
   --text: #f5f5f5;
   --muted: #a3a3a3;
   --border: #2e2e2e;
@@ -76,15 +90,15 @@ body {
   padding: var(--space-4);
   max-width: 960px;
   color: var(--text);
-  background: var(--bg);
+  background: var(--page);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
 
-h1, h2, h3 { line-height: 1.2; letter-spacing: -0.01em; }
-h1 { font-size: 28px; margin: var(--space-5) 0 var(--space-3); }
-h2 { font-size: 20px; }
-h3 { font-size: 16px; }
+h1, h2, h3 { font-family: var(--display); line-height: 1.15; letter-spacing: -0.02em; }
+h1 { font-size: 34px; font-weight: 700; margin: var(--space-5) 0 var(--space-3); }
+h2 { font-size: 21px; font-weight: 700; }
+h3 { font-size: 17px; font-weight: 700; }
 
 a { color: var(--text); text-underline-offset: 3px; }
 code, pre { font-family: var(--mono); font-size: 0.92em; }
@@ -102,28 +116,30 @@ nav a[aria-current="page"] { color: var(--text); font-weight: 700; border-bottom
 /* ---- Forms ---- */
 
 input, select, textarea, button { font: inherit; font-size: 15px; padding: 8px 12px; border-radius: var(--radius); min-height: 40px; }
-input, select, textarea { color: var(--text); background: var(--bg); border: 1px solid var(--control); }
+input, select, textarea { color: var(--text); background: var(--bg); border: 1.5px solid var(--control); }
+input:focus, select:focus, textarea:focus { border-color: var(--text); box-shadow: 3px 3px 0 var(--shadow); outline: none; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 input:hover, select:hover, textarea:hover { border-color: var(--text); }
 [aria-invalid="true"] { border-color: var(--text); border-width: 2px; }
 
-button {
+/* Buttons press in: hard shadow that shrinks when clicked (mockup style). */
+button, a.button {
   color: var(--text);
   background: var(--bg);
-  border: 1px solid var(--text);
+  border: var(--edge) solid var(--text);
+  box-shadow: 3px 3px 0 var(--shadow);
   cursor: pointer;
-  font-weight: 600;
+  font-weight: 700;
+  transition: transform 80ms ease, box-shadow 80ms ease;
 }
-button:hover { background: var(--surface); }
-button:disabled { opacity: 0.45; cursor: not-allowed; }
-/* Primary: filled, with the 1px offset from the mockup. */
-button.primary { color: var(--on-strong); background: var(--strong); border-color: var(--strong); box-shadow: 2px 2px 0 var(--border); }
-button.primary:hover { opacity: 0.88; }
+button:hover, a.button:hover { background: var(--surface); }
+button:active:not(:disabled), a.button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--shadow); }
+button:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
+button.primary, a.button.primary { color: var(--on-strong); background: var(--strong); border-color: var(--strong); }
+button.primary:hover, a.button.primary:hover { background: var(--strong); opacity: 0.9; }
 /* Links that act as buttons. */
-a.button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 14px; border-radius: var(--radius); border: 1px solid var(--text); color: var(--text); background: var(--bg); text-decoration: none; font-weight: 600; }
-a.button:hover { background: var(--surface); }
-a.button.primary { color: var(--on-strong); background: var(--strong); border-color: var(--strong); }
-button.ghost { border-color: transparent; background: transparent; }
+a.button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 14px; border-radius: var(--radius); text-decoration: none; }
+button.ghost { border-color: transparent; background: transparent; box-shadow: none; }
 button.ghost:hover { background: var(--surface); }
 
 /* ---- Text and messages ---- */
@@ -137,16 +153,27 @@ button.ghost:hover { background: var(--surface); }
 
 /* ---- Surfaces ---- */
 
-.card { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); margin: var(--space-3) 0; background: var(--bg); }
+.card { border: var(--edge) solid var(--text); border-radius: var(--radius-lg); padding: var(--space-5); margin: var(--space-4) 0; background: var(--bg); box-shadow: 5px 5px 0 var(--shadow); }
+.card h2:first-child, .card h3:first-child { margin-top: 0; }
 
+/* KPI tiles (dashboard and metrics): big number, small label. */
+.content .tiles { gap: var(--space-4); }
+.content .tile { border: var(--edge) solid var(--text); border-radius: var(--radius-lg); padding: var(--space-4); background: var(--bg); box-shadow: 4px 4px 0 var(--shadow); }
+.content .tile .value { font-family: var(--display); font-size: 32px; font-weight: 700; letter-spacing: -0.02em; }
+.content .tile .label { font-size: 13px; font-weight: 600; color: var(--muted); }
+
+/* Tables sit on a white sheet with a bold edge. */
+.table-wrap { background: var(--bg); }
+.table-wrap { border: var(--edge) solid var(--text); border-radius: var(--radius-lg); box-shadow: 4px 4px 0 var(--shadow); overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { text-align: left; padding: var(--space-2); border-bottom: 1px solid var(--border); vertical-align: top; }
-th { color: var(--muted); font-weight: 600; font-size: 13px; }
+th, td { text-align: left; padding: 10px var(--space-3); border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--muted); font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; background: var(--surface); }
+tr:last-child td { border-bottom: 0; }
 tbody tr:hover td { background: var(--surface); }
 
 /* ---- Product pictures: photo, or a line icon on a quiet tile ---- */
 
-.thumb { display: inline-grid; place-items: center; flex: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); overflow: hidden; }
+.thumb { display: inline-grid; place-items: center; flex: none; border: var(--edge) solid var(--text); border-radius: var(--radius); background: var(--surface); color: var(--text); overflow: hidden; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; }
 .product { display: flex; align-items: center; gap: var(--space-3); }
 .product-name { min-width: 0; }
@@ -161,9 +188,9 @@ tbody tr:hover td { background: var(--surface); }
   font-size: 12px;
   font-weight: 700;
   line-height: 1.6;
-  border: 1px solid var(--text);
+  border: 1.5px solid var(--text);
   color: var(--text);
-  background: transparent;
+  background: var(--bg);
   white-space: nowrap;
 }
 .badge.strong, .badge.warn { background: var(--strong); color: var(--on-strong); border-color: var(--strong); }
@@ -172,9 +199,12 @@ tbody tr:hover td { background: var(--surface); }
 
 /* ---- Tabs ---- */
 
-.tabs { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--border); }
-.tabs button { border: 0; border-radius: 0; background: transparent; color: var(--muted); border-bottom: 2px solid transparent; }
-.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
+/* Tabs: segmented control like the mockup (filled = selected). */
+.tabs { display: inline-flex; gap: var(--space-1); padding: 4px; border: var(--edge) solid var(--text); border-radius: var(--radius); background: var(--bg); }
+.tabs button { border: 0; box-shadow: none; border-radius: 7px; background: transparent; color: var(--muted); min-height: 36px; }
+.tabs button:hover { background: var(--surface); color: var(--text); }
+.tabs button[aria-selected="true"] { color: var(--on-strong); background: var(--strong); }
+.tabs button:active { transform: none; }
 
 /* ---- Motion: none for people who ask for less ---- */
 

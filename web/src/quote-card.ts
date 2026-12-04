@@ -1,6 +1,8 @@
 // Quote card for the chat (docs/ui.md): items, totals, payment state, PDF, UPI pay
 // button and QR. Built from the quote JSON, never from the message text.
 
+import { thumb } from "./product-art";
+
 export type QuoteCard = {
   id: number;
   status: string;
@@ -60,7 +62,10 @@ export function renderQuoteCard(card: HTMLElement, q: QuoteCard, files: Attachme
   const list = el("ul", "qc-lines");
   for (const l of q.lines) {
     const li = el("li");
-    li.append(el("span", "qc-item", `${l.qty} ${l.unit} × ${l.name}`), el("span", "num", rupees(l.amount_paise)));
+    const item = el("span", "qc-item");
+    // Generic picture from the item name (customer views never load the owner's photos).
+    item.append(thumb({ id: 0, name: l.name, category: "" }, null, 30), el("span", "", `${l.qty} ${l.unit} × ${l.name}`));
+    li.append(item, el("span", "num", rupees(l.amount_paise)));
     list.append(li);
   }
 
