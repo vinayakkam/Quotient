@@ -84,11 +84,36 @@ pub async fn for_enquiry(pool: &SqlitePool, enquiry_id: i64) -> Result<Vec<Audit
 
 /// Newest entries first, at most `limit`.
 pub async fn list(pool: &SqlitePool, limit: i64) -> Result<Vec<AuditEntry>, DbError> {
+    search(pool, &Filter { limit, ..Filter::default() }).await
+}
+
+/// What `search` keeps. Every field is optional except `limit`.
+#[derive(Debug, Clone, Default)]
+pub struct Filter {
+    /// Only this actor: `agent`, `owner`, `customer` or `system`.
+    pub actor: Option<String>,
+    /// An action (`order.paid`) or a group of them (`tool` keeps every `tool.*`).
+    pub action: Option<String>,
+    /// Only entries older than this id: the next page after the last one shown.
+    pub before_id: Option<i64>,
+    pub limit: i64,
+}
+
+/// Newest first, filtered. The action group is matched with `substr`, not `LIKE`,
+/// so `%` or `_` in the filter are plain characters.
+pub async fn search(pool: &SqlitePool, f: &Filter) -> Result<Vec<AuditEntry>, DbError> {
     let rows: Vec<(i64, String, String, String, String)> = sqlx::query_as(
         "SELECT id, actor, action, details_json, created_at FROM audit_log
-         ORDER BY id DESC LIMIT ?",
+         WHERE (?1 IS NULL OR actor = ?1)
+           AND (?2 IS NULL OR action = ?2
+                OR substr(action, 1, length(?2) + 1) = ?2 || '.')
+           AND (?3 IS NULL OR id < ?3)
+         ORDER BY id DESC LIMIT ?4",
     )
-    .bind(limit)
+    .bind(f.actor.as_deref())
+    .bind(f.action.as_deref())
+    .bind(f.before_id)
+    .bind(f.limit)
     .fetch_all(pool)
     .await?;
     Ok(rows
@@ -102,6 +127,13 @@ pub async fn list(pool: &SqlitePool, limit: i64) -> Result<Vec<AuditEntry>, DbEr
             created_at,
         })
         .collect())
+}
+
+/// Every action in the log with how many times it happened, for the filter list.
+pub async fn action_counts(pool: &SqlitePool) -> Result<Vec<(String, i64)>, DbError> {
+    sqlx::query_as("SELECT action, COUNT(*) FROM audit_log GROUP BY action ORDER BY action")
+        .fetch_all(pool)
+        .await
 }
 
 #[cfg(test)]
@@ -133,5 +165,44 @@ mod tests {
         assert_eq!(entries[0].actor, "owner");
         assert_eq!(entries[0].details, json!({"reason": "x"}));
         assert_eq!(list(&pool, 1).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn search_filters_by_actor_action_group_and_page() {
+        let path = std::env::temp_dir().join(format!("quotient-audit-search-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let pool = connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        for (actor, action) in [
+            (Actor::Agent, "tool.check_stock"),
+            (Actor::Agent, "tool.create_quote"),
+            (Actor::Owner, "order.paid"),
+            (Actor::Agent, "toolbox.x"),
+            (Actor::System, "followup.sent"),
+        ] {
+            record(&pool, actor, action, &json!({})).await.unwrap();
+        }
+        let actions = |v: Vec<AuditEntry>| v.into_iter().map(|e| e.action).collect::<Vec<_>>();
+        let f = |actor: Option<&str>, action: Option<&str>, before_id: Option<i64>| Filter {
+            actor: actor.map(Into::into),
+            action: action.map(Into::into),
+            before_id,
+            limit: 10,
+        };
+
+        // A group keeps its own actions only, not a name that merely starts the same.
+        assert_eq!(actions(search(&pool, &f(None, Some("tool"), None)).await.unwrap()), ["tool.create_quote", "tool.check_stock"]);
+        assert_eq!(actions(search(&pool, &f(None, Some("order.paid"), None)).await.unwrap()), ["order.paid"]);
+        assert_eq!(actions(search(&pool, &f(Some("agent"), None, None)).await.unwrap()).len(), 3);
+        assert!(search(&pool, &f(None, Some("t%"), None)).await.unwrap().is_empty());
+
+        // Paging: everything older than the second-newest entry.
+        let all = search(&pool, &f(None, None, None)).await.unwrap();
+        let older = search(&pool, &f(None, None, Some(all[1].id))).await.unwrap();
+        assert_eq!(older.len(), 3);
+        assert!(older.iter().all(|e| e.id < all[1].id));
+
+        let counts = action_counts(&pool).await.unwrap();
+        assert_eq!(counts.len(), 5);
+        assert!(counts.contains(&("order.paid".to_string(), 1)));
     }
 }
