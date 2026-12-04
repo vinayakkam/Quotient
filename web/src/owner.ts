@@ -238,12 +238,70 @@ async function loadOrders() {
 type AuditEntry = { id: number; actor: string; action: string; details: unknown; created_at: string };
 const auditEl = document.querySelector<HTMLTableSectionElement>("#audit")!;
 
+type D = Record<string, unknown>;
+
+const VERBS: Record<string, string> = { approved: "Approved", edited: "Edited", rejected: "Rejected" };
+
+/// One plain sentence for an audit entry; unknown actions fall back to the action name.
+function summary(action: string, d: D): string {
+  const enq = d.enquiry_id !== undefined ? ` (enquiry ${d.enquiry_id})` : "";
+  if (action.startsWith("tool.")) {
+    const name = action.slice(5).replace(/_/g, " ");
+    return d.error ? `Agent tried ${name}${enq}: ${d.error}` : `Agent ran ${name}${enq}`;
+  }
+  if (action.startsWith("approval.")) {
+    const what = LABELS[String(d.action_type)] ?? String(d.action_type ?? "approval");
+    const verb = VERBS[action.slice(9)];
+    if (verb) return `${verb} ${what.toLowerCase()} #${d.approval_id}${d.note ? `: "${d.note}"` : ""}`;
+    return `Asked the owner: ${what.toLowerCase()} #${d.approval_id}`;
+  }
+  switch (action) {
+    case "chat.received":
+      return `Customer ${d.customer_id} wrote: "${d.text}"`;
+    case "chat.sent":
+      return `Sent to customer ${d.customer_id}${d.quote_id ? `: quote #${d.quote_id}` : ""}${d.upi_url ? " with UPI link" : ""}`;
+    case "enquiry.received":
+      return `New enquiry ${d.enquiry_id} from customer ${d.customer_id}`;
+    case "enquiry.parsed":
+      return `Understood enquiry ${d.enquiry_id}: ${Array.isArray((d.parsed as D)?.items) ? ((d.parsed as D).items as unknown[]).length : 0} item(s)`;
+    case "enquiry.timing":
+      return `Enquiry ${d.enquiry_id} handled in ${((Number(d.total_ms) || 0) / 1000).toFixed(1)} s (${d.outcome})`;
+    case "enquiry.failed":
+      return `Enquiry ${d.enquiry_id} failed at ${d.stage}: ${d.error}`;
+    case "order.paid":
+      return `Order #${d.order_id} paid, ${rupees(d.amount_paise)}${d.reference ? `, UPI ref ${d.reference}` : ""}`;
+    case "followup.drafted":
+      return `Reminder drafted for order #${d.order_id}`;
+    case "followup.sent":
+      return `Reminder sent for order #${d.order_id}`;
+    case "followup.cancelled":
+      return `Reminders stopped for order #${d.order_id}`;
+    case "quote.replanned":
+      return `Re-planned the quote after the owner's edit${enq}`;
+    case "customer.created":
+      return `New customer ${d.name ?? ""} ${d.phone ?? ""}`.trim();
+    case "recovery.duplicate_enquiry":
+      return `Same message again: linked to open enquiry ${d.enquiry_id}`;
+    case "recovery.handoff":
+      return `Assistant failed${enq}: handed to the owner`;
+    case "recovery.nudged":
+      return `Agent stopped without a quote${enq}: nudged once`;
+    default:
+      return action;
+  }
+}
+
 async function loadAudit() {
   const list = await api<AuditEntry[]>("/api/audit?limit=50");
   auditEl.replaceChildren(
     ...list.map((e) => {
       const tr = el("tr");
-      tr.append(td(e.created_at), td(e.actor), td(e.action), td(JSON.stringify(e.details), "details"));
+      const what = el("td");
+      what.append(el("div", undefined, summary(e.action, (e.details ?? {}) as D)));
+      const raw = el("details");
+      raw.append(el("summary", "meta", e.action), el("pre", "details", JSON.stringify(e.details, null, 2)));
+      what.append(raw);
+      tr.append(td(e.created_at), td(e.actor), what);
       return tr;
     }),
   );

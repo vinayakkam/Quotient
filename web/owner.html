@@ -16,7 +16,7 @@
       .tile .value { font-size: 24px; font-weight: 700; }
       .tile .label { font-size: 13px; color: var(--muted); }
       td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-      td.details { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; max-width: 420px; }
+      pre.details { font-size: 12px; white-space: pre-wrap; word-break: break-all; background: var(--surface); padding: 8px; border-radius: 6px; margin: 4px 0 0; }
       .table-wrap { overflow-x: auto; }
     </style>
   </head>
@@ -51,7 +51,7 @@
       <p class="meta">Every customer message, agent step and owner decision, newest first.</p>
       <table>
         <thead>
-          <tr><th scope="col">Time (UTC)</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Details</th></tr>
+          <tr><th scope="col">Time (UTC)</th><th scope="col">Who</th><th scope="col">What happened</th></tr>
         </thead>
         <tbody id="audit"></tbody>
       </table>
