@@ -171,7 +171,10 @@ async fn five_demo_scenarios_through_the_api() {
         answer("Quoted 10 garden hoses."),
     ])
     .await;
-    let app = router(db.clone(), Some(llm));
+    // The test is "on this machine": a loopback peer with no proxy headers.
+    let local: std::net::SocketAddr = "127.0.0.1:40000".parse().unwrap();
+    let app = router(db.clone(), Some(llm), crate::access::Guard::default())
+        .layer(axum::extract::connect_info::MockConnectInfo(local));
 
     // 1. Normal enquiry -> quote -> owner approves -> customer gets PDF + UPI link.
     let r = chat(&app, 1, "Need 20 PVC pipe half inch and 30 elbow half inch").await;
