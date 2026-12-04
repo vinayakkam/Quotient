@@ -41,11 +41,18 @@ pub async fn connect(url: &str) -> Result<SqlitePool, DbError> {
 /// Columns added after the first release. `CREATE TABLE IF NOT EXISTS` leaves an existing
 /// table as it is, so each new column is added here when it is missing.
 async fn migrate(pool: &SqlitePool) -> Result<(), DbError> {
-    let added = [(
-        "customers",
-        "gstin",
-        "ALTER TABLE customers ADD COLUMN gstin TEXT",
-    )];
+    let added = [
+        (
+            "customers",
+            "gstin",
+            "ALTER TABLE customers ADD COLUMN gstin TEXT",
+        ),
+        (
+            "customers",
+            "link_token",
+            "ALTER TABLE customers ADD COLUMN link_token TEXT",
+        ),
+    ];
     for (table, column, alter) in added {
         let (present,): (i64,) = sqlx::query_as(
             "SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?",
@@ -60,6 +67,12 @@ async fn migrate(pool: &SqlitePool) -> Result<(), DbError> {
                 .await?;
         }
     }
+    // Indexes on added columns, after the columns exist.
+    sqlx::raw_sql(
+        "CREATE UNIQUE INDEX IF NOT EXISTS customers_link_token ON customers(link_token)",
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
