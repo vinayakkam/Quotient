@@ -38,7 +38,7 @@ pub enum PaymentError {
 }
 
 /// A VPA is `handle@provider`: handle of letters, digits and `. _ -`; provider of letters.
-fn valid_vpa(vpa: &str) -> bool {
+pub fn valid_vpa(vpa: &str) -> bool {
     let Some((handle, provider)) = vpa.split_once('@') else {
         return false;
     };
