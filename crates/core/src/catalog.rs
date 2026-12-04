@@ -71,6 +71,37 @@ pub async fn find_substitute(
     .await
 }
 
+/// Products whose name, SKU or category contain words from `query`, best match first.
+/// Lets the agent turn "PVC pipe 1/2 inch" into a product id. Empty if nothing matches.
+// shortcut: scores the whole catalog in memory; fine for a few thousand products, move to FTS5 beyond that.
+pub async fn search_products(
+    pool: &SqlitePool,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<Product>, DbError> {
+    let words: Vec<String> = query
+        .to_lowercase()
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_owned())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let all: Vec<Product> = sqlx::query_as(
+        "SELECT id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category FROM products",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut scored: Vec<(usize, Product)> = all
+        .into_iter()
+        .map(|p| {
+            let hay = format!("{} {} {}", p.name, p.sku, p.category).to_lowercase();
+            (words.iter().filter(|w| hay.contains(w.as_str())).count(), p)
+        })
+        .filter(|(score, _)| *score > 0)
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
+    Ok(scored.into_iter().take(limit).map(|(_, p)| p).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,7 +110,9 @@ mod tests {
     async fn seeded(name: &str) -> SqlitePool {
         let path = std::env::temp_dir().join(format!("quotient-{name}-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let pool = connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        let pool = connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
         seed(&pool).await.unwrap();
         pool
     }
@@ -94,10 +127,16 @@ mod tests {
 
         assert_eq!(
             get_price(&pool, 1).await.unwrap(),
-            Some(Price { unit_price_paise: 18000, gst_rate_bps: 1800 })
+            Some(Price {
+                unit_price_paise: 18000,
+                gst_rate_bps: 1800
+            })
         );
         // 18 = LED bulb, 12% slab.
-        assert_eq!(get_price(&pool, 18).await.unwrap().unwrap().gst_rate_bps, 1200);
+        assert_eq!(
+            get_price(&pool, 18).await.unwrap().unwrap().gst_rate_bps,
+            1200
+        );
         assert_eq!(get_price(&pool, 999).await.unwrap(), None);
     }
 
@@ -109,14 +148,39 @@ mod tests {
         // 25 = PPC cement (out of stock) -> OPC cement (24) is the closest priced building item.
         let subs = find_substitute(&pool, 25, 40).await.unwrap();
         assert_eq!(subs[0].id, 24);
-        assert!(subs.iter().all(|p| p.category == "building" && p.stock_qty >= 40));
+        assert!(
+            subs.iter()
+                .all(|p| p.category == "building" && p.stock_qty >= 40)
+        );
 
         // 13 = 2.5 sq mm wire (out of stock): the 1.5 and 4.0 coils are closest in price,
         // then the MCB.
-        assert_eq!(ids(find_substitute(&pool, 13, 10).await.unwrap()), [12, 14, 17]);
+        assert_eq!(
+            ids(find_substitute(&pool, 13, 10).await.unwrap()),
+            [12, 14, 17]
+        );
         // qty 11 drops the 4.0 coil (only 10 in stock).
         assert!(!ids(find_substitute(&pool, 13, 11).await.unwrap()).contains(&14));
 
         assert!(find_substitute(&pool, 999, 1).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_ranks_best_word_match_first() {
+        let pool = seeded("catalog-search").await;
+        let hits = search_products(&pool, "PVC pipe half inch 1/2", 3)
+            .await
+            .unwrap();
+        assert_eq!(
+            hits[0].id, 1,
+            "PVC Pipe 1/2 inch should rank first: {hits:?}"
+        );
+        assert_eq!(
+            search_products(&pool, "solvent", 5).await.unwrap()[0].id,
+            11
+        );
+        assert!(search_products(&pool, "zzzz", 5).await.unwrap().is_empty());
+        assert!(search_products(&pool, "  ,, ", 5).await.unwrap().is_empty());
+        assert_eq!(search_products(&pool, "pipe", 2).await.unwrap().len(), 2);
     }
 }

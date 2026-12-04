@@ -92,7 +92,10 @@ pub async fn create_quote(
     for line in lines {
         let id = line.product_id;
         if line.qty <= 0 {
-            return Err(QuoteError::BadQty { product_id: id, qty: line.qty });
+            return Err(QuoteError::BadQty {
+                product_id: id,
+                qty: line.qty,
+            });
         }
         let p: Product = sqlx::query_as("SELECT * FROM products WHERE id = ?")
             .bind(id)
@@ -101,11 +104,18 @@ pub async fn create_quote(
             .ok_or(QuoteError::UnknownProduct(id))?;
         let unit_price = line.unit_price_paise.unwrap_or(p.price_paise);
         if unit_price < 0 {
-            return Err(QuoteError::BadPrice { product_id: id, price: unit_price });
+            return Err(QuoteError::BadPrice {
+                product_id: id,
+                price: unit_price,
+            });
         }
-        let amount = unit_price.checked_mul(line.qty).ok_or(QuoteError::Overflow(id))?;
+        let amount = unit_price
+            .checked_mul(line.qty)
+            .ok_or(QuoteError::Overflow(id))?;
         let line_tax = gst(amount, p.gst_rate_bps).ok_or(QuoteError::Overflow(id))?;
-        subtotal = subtotal.checked_add(amount).ok_or(QuoteError::Overflow(id))?;
+        subtotal = subtotal
+            .checked_add(amount)
+            .ok_or(QuoteError::Overflow(id))?;
         tax = tax.checked_add(line_tax).ok_or(QuoteError::Overflow(id))?;
         priced.push(QuoteLine {
             product_id: id,
@@ -155,13 +165,19 @@ mod tests {
     async fn seeded(name: &str) -> SqlitePool {
         let path = std::env::temp_dir().join(format!("quotient-{name}-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let pool = connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        let pool = connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
         seed(&pool).await.unwrap();
         pool
     }
 
     fn line(product_id: i64, qty: i64) -> LineInput {
-        LineInput { product_id, qty, unit_price_paise: None }
+        LineInput {
+            product_id,
+            qty,
+            unit_price_paise: None,
+        }
     }
 
     #[test]
@@ -193,7 +209,10 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(total, q.total_paise);
-        assert_eq!(serde_json::from_str::<Vec<QuoteLine>>(&json).unwrap(), q.lines);
+        assert_eq!(
+            serde_json::from_str::<Vec<QuoteLine>>(&json).unwrap(),
+            q.lines
+        );
     }
 
     #[tokio::test]
@@ -203,7 +222,11 @@ mod tests {
         let q = create_quote(
             &pool,
             5,
-            &[LineInput { product_id: 18, qty: 10, unit_price_paise: Some(9000) }],
+            &[LineInput {
+                product_id: 18,
+                qty: 10,
+                unit_price_paise: Some(9000),
+            }],
         )
         .await
         .unwrap();
@@ -218,19 +241,29 @@ mod tests {
         let bad = [
             create_quote(&pool, 1, &[]).await.unwrap_err(),
             create_quote(&pool, 999, &[line(1, 1)]).await.unwrap_err(),
-            create_quote(&pool, 1, &[line(1, 1), line(999, 1)]).await.unwrap_err(),
+            create_quote(&pool, 1, &[line(1, 1), line(999, 1)])
+                .await
+                .unwrap_err(),
             create_quote(&pool, 1, &[line(1, 0)]).await.unwrap_err(),
             create_quote(
                 &pool,
                 1,
-                &[LineInput { product_id: 1, qty: 1, unit_price_paise: Some(-1) }],
+                &[LineInput {
+                    product_id: 1,
+                    qty: 1,
+                    unit_price_paise: Some(-1),
+                }],
             )
             .await
             .unwrap_err(),
             create_quote(
                 &pool,
                 1,
-                &[LineInput { product_id: 1, qty: 2, unit_price_paise: Some(i64::MAX) }],
+                &[LineInput {
+                    product_id: 1,
+                    qty: 2,
+                    unit_price_paise: Some(i64::MAX),
+                }],
             )
             .await
             .unwrap_err(),
