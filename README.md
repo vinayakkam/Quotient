@@ -24,6 +24,13 @@ cd web && pnpm install && pnpm dev   # web on http://localhost:5173, proxies /ap
 
 Check: `curl localhost:3000/api/health` returns `ok`.
 
+Try the agent from the command line (needs `GROQ_API_KEY`; uses the demo data):
+
+```sh
+cargo run -p quotient-agent --bin quotient-cli -- --enquiry 1
+cargo run -p quotient-agent --bin quotient-cli -- --customer 1 "Need 20 PVC pipe half inch and 30 elbow"
+```
+
 ## Team
 
 - P1: Vinayak Kamath

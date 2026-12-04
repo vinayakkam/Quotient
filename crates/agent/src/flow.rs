@@ -2,7 +2,7 @@
 //! Shared by the CLI (P1/T6) and, later, the chat channel and approval flow.
 
 use quotient_core::{SqlitePool, enquiry};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{Agent, AgentError, Client, ParseError, parse_enquiry, shop_tools};
 
@@ -31,8 +31,9 @@ pub enum FlowError {
 pub enum Outcome {
     /// Message too vague to quote; send this question to the customer.
     Clarify { question: String },
-    /// A draft quote was stored; `summary` is the agent's note for the owner.
-    Quoted { quote_id: i64, summary: String },
+    /// A draft quote was stored; `quote` is `quotient_core::quote::Quote` as JSON and
+    /// `summary` is the agent's note for the owner.
+    Quoted { quote: Value, summary: String },
     /// The agent finished without creating a quote (nothing matched the catalog).
     NoQuote { summary: String },
 }
@@ -77,17 +78,17 @@ pub async fn draft_quote(
         }
     };
 
-    let quote_id = run
+    let quote = run
         .tool_calls
         .iter()
         .rev()
         .filter(|(name, _, _)| name == "create_quote")
-        .find_map(|(_, _, result)| result.as_ref().ok()?["id"].as_i64());
-    Ok(match quote_id {
-        Some(quote_id) => {
+        .find_map(|(_, _, result)| result.as_ref().ok().cloned());
+    Ok(match quote {
+        Some(quote) => {
             enquiry::update_enquiry(pool, enquiry_id, "quoted", None).await?;
             Outcome::Quoted {
-                quote_id,
+                quote,
                 summary: run.reply,
             }
         }
@@ -102,7 +103,6 @@ pub async fn draft_quote(
 mod tests {
     use super::*;
     use crate::test_util::{answer, mock_chat};
-    use serde_json::Value;
 
     async fn seeded(name: &str) -> SqlitePool {
         let path =
@@ -149,10 +149,11 @@ mod tests {
         .await;
 
         let out = draft_quote(&client, &pool, id).await.unwrap();
-        let Outcome::Quoted { quote_id, summary } = out else {
+        let Outcome::Quoted { quote, summary } = out else {
             panic!("{out:?}")
         };
-        assert!(quote_id > 0);
+        assert_eq!(quote["lines"][0]["product_id"], 18);
+        assert_eq!(quote["status"], "draft");
         assert_eq!(summary, "Quoted 10 x LED Bulb 9W.");
         assert_eq!(status(&pool, id).await, "quoted");
         let task = seen.lock().unwrap()[1]["messages"][1]["content"]

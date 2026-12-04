@@ -1184,6 +1184,7 @@ name = "quotient-agent"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "dotenvy",
  "quotient-core",
  "reqwest",
  "serde",
