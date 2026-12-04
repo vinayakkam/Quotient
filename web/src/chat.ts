@@ -363,6 +363,13 @@ if (base) {
     form.hidden = true;
   });
 } else {
+  // The owner's simulator: a way back to the owner pages, which this page leaves out.
+  const back = el("a", "icon-button chat-back");
+  back.href = "/dashboard.html";
+  back.setAttribute("aria-label", "Back to the dashboard");
+  back.title = "Back to the dashboard";
+  back.append(icon("back"));
+  document.querySelector(".chat-head")!.prepend(back);
   loadCustomers()
     .then(() => select.dispatchEvent(new Event("change")))
     .catch((err) => status(`Cannot load customers: ${(err as Error).message}`, true));
