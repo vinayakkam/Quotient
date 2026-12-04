@@ -9,6 +9,7 @@ use quotient_core::{
     SqlitePool,
     approval::{self, Approval, ApprovalError, Decision},
     audit::{self, AuditEntry},
+    payment::{self, Payee, PaymentError, PaymentLink},
     pdf,
     order::OrderError,
 };
@@ -43,7 +44,16 @@ async fn main() {
             None
         }
     };
-    let app = app(db.clone()).merge(chat::router(db, llm));
+    let payee = std::env::var("SHOP_UPI_ID").ok().map(|vpa| Payee {
+        vpa,
+        name: std::env::var("SHOP_NAME").unwrap_or_else(|_| "Quotient Demo Store".into()),
+    });
+    if payee.is_none() {
+        tracing::warn!("payment links disabled: SHOP_UPI_ID not set");
+    }
+    let app = app(db.clone())
+        .merge(payment_router(db.clone(), payee))
+        .merge(chat::router(db, llm));
     axum::serve(listener, app).await.expect("server error");
 }
 
@@ -118,6 +128,54 @@ async fn audit_log(
     Ok(Json(audit::list(&db, limit).await?))
 }
 
+/// Payment routes need the shop's UPI id, so they get their own state.
+fn payment_router(db: SqlitePool, payee: Option<Payee>) -> Router {
+    Router::new()
+        .route("/api/orders/{id}/payment-link", get(payment_link))
+        .route("/api/orders/{id}/payment-qr.svg", get(payment_qr))
+        .with_state((db, payee))
+}
+
+impl From<PaymentError> for ApiError {
+    fn from(e: PaymentError) -> Self {
+        let code = match &e {
+            PaymentError::OrderNotFound(_) => StatusCode::NOT_FOUND,
+            PaymentError::AlreadyPaid(_) | PaymentError::Cancelled(_) => StatusCode::CONFLICT,
+            // A bad SHOP_UPI_ID is server configuration, not the caller's fault.
+            PaymentError::InvalidVpa(_) => StatusCode::SERVICE_UNAVAILABLE,
+            PaymentError::Db(_) => {
+                tracing::error!("database error: {e}");
+                return ApiError(StatusCode::INTERNAL_SERVER_ERROR, "database error".into());
+            }
+        };
+        ApiError(code, e.to_string())
+    }
+}
+
+async fn link_for(db: &SqlitePool, payee: &Option<Payee>, id: i64) -> Result<PaymentLink, ApiError> {
+    let payee = payee
+        .as_ref()
+        .ok_or_else(|| ApiError(StatusCode::SERVICE_UNAVAILABLE, "SHOP_UPI_ID is not set".into()))?;
+    Ok(payment::create_payment_link(db, id, payee).await?)
+}
+
+/// `{order_id, amount_paise, upi_url, qr_svg}` for an open, unpaid order.
+async fn payment_link(
+    State((db, payee)): State<(SqlitePool, Option<Payee>)>,
+    Path(id): Path<i64>,
+) -> Result<Json<PaymentLink>, ApiError> {
+    Ok(Json(link_for(&db, &payee, id).await?))
+}
+
+/// The UPI QR code alone, as `image/svg+xml`, for an `<img src>`.
+async fn payment_qr(
+    State((db, payee)): State<(SqlitePool, Option<Payee>)>,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    let link = link_for(&db, &payee, id).await?;
+    Ok(([(header::CONTENT_TYPE, "image/svg+xml")], link.qr_svg).into_response())
+}
+
 /// The quote as `application/pdf`. Shop name from `SHOP_NAME`.
 async fn quote_pdf(State(db): State<SqlitePool>, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let shop = std::env::var("SHOP_NAME").unwrap_or_else(|_| "Quotient Demo Store".into());
@@ -180,7 +238,7 @@ mod tests {
         let a = request_approval(&db, ActionType::SendQuote, &json!({ "quote_id": fits })).await.unwrap();
         let b = request_approval(&db, ActionType::Discount, &json!({"pct": 10})).await.unwrap();
         let c = request_approval(&db, ActionType::SendQuote, &json!({ "quote_id": short })).await.unwrap();
-        let app = app(db);
+        let app = app(db.clone());
 
         // Approving a quote without enough stock: 409, approval still pending.
         let uri = format!("/api/approvals/{}/decision", c.id);
@@ -234,6 +292,28 @@ mod tests {
         assert!(bytes.starts_with(b"%PDF-1.4"));
         let (s, _) = call(&app, "GET", "/api/quotes/999/pdf", None).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
+
+        // Payment link for the order opened by approving quote `fits`.
+        let log = audit::list(&db, 50).await.unwrap();
+        let approved = log.iter().find(|e| e.action == "approval.approved").unwrap();
+        let order_id = approved.details["order_id"].as_i64().unwrap();
+        let payee = Payee { vpa: "shop@okaxis".into(), name: "Shop".into() };
+        let pay = payment_router(db.clone(), Some(payee));
+        let (s, body) = call(&pay, "GET", &format!("/api/orders/{order_id}/payment-link"), None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(body["upi_url"].as_str().unwrap().starts_with("upi://pay?pa=shop@okaxis&"));
+        let res = pay
+            .clone()
+            .oneshot(Request::get(format!("/api/orders/{order_id}/payment-qr.svg")).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "image/svg+xml");
+        let (s, _) = call(&pay, "GET", "/api/orders/999/payment-link", None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let unset = payment_router(db.clone(), None);
+        let (s, body) = call(&unset, "GET", &format!("/api/orders/{order_id}/payment-link"), None).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body["error"].as_str().unwrap().contains("SHOP_UPI_ID"));
 
         let (s, log) = call(&app, "GET", "/api/audit?limit=2", None).await;
         assert_eq!(s, StatusCode::OK);
