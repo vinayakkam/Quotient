@@ -12,6 +12,7 @@ import { authFetch } from "./auth";
 import { installButton, isInstalled, isIos, useManifest } from "./pwa";
 import { icon } from "./shell";
 import { extraText, quoteCard, quoteIdFrom, type QuoteCard } from "./quote-card";
+import { ApiError } from "./ui";
 
 type Customer = { id: number; name: string; phone: string | null };
 type Message = {
@@ -60,13 +61,26 @@ mic.append(icon("mic"));
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = base ? await fetch(path, init) : await authFetch(path, init);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw new ApiError(data.error ?? `HTTP ${res.status}`, res.status);
   return data as T;
 }
 
+let loadError = false;
 function status(text: string, error = false) {
+  loadError = false;
   stateEl.textContent = text;
   stateEl.className = error ? "error" : "";
+}
+
+/// A customer link that stopped working (wrong, or replaced by a new one): say so once
+/// and stop asking the server.
+let dead = false;
+function linkDead() {
+  dead = true;
+  title.textContent = "Chat link not working";
+  subtitle.textContent = "";
+  status("This chat link does not work. Ask the shop for a new one.", true);
+  form.hidden = true;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) {
@@ -217,8 +231,12 @@ async function refresh(force = false) {
     announce(messages);
     lastMessages = messages;
     render(messages, force);
+    // Back online: a "Cannot load chat" from an earlier poll no longer applies.
+    if (loadError) status("");
   } catch (err) {
+    if (base && err instanceof ApiError && err.status === 404) return linkDead();
     status(`Cannot load chat: ${(err as Error).message}`, true);
+    loadError = true;
   }
 }
 
@@ -276,10 +294,17 @@ form.addEventListener("submit", async (e) => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    if (byPhone && r.reply) {
-      // A new phone number may have created a customer: show and select it.
+    if (byPhone) {
+      // A new phone number may have created a customer: show and select it. Without a
+      // reply (the shop takes over) find it by the number's last 10 digits.
       phone.value = "";
-      await loadCustomers(r.reply.customer_id);
+      await loadCustomers(r.reply?.customer_id);
+      if (!r.reply) {
+        const digits = byPhone.replace(/\D/g, "").slice(-10);
+        const match = [...select.options].find((o) => o.textContent?.replace(/\D/g, "").includes(digits));
+        if (match) select.value = match.value;
+      }
+      writingAs();
     }
     waiting = false;
     status(STATES[r.state] ?? "");
@@ -296,10 +321,14 @@ form.addEventListener("submit", async (e) => {
   }
 });
 
+function writingAs() {
+  subtitle.textContent = `Writing as ${select.selectedOptions[0]?.textContent ?? "a customer"}.`;
+}
+
 select.addEventListener("change", () => {
   lastRendered = "";
   status("");
-  subtitle.textContent = `Writing as ${select.selectedOptions[0]?.textContent ?? "a customer"}.`;
+  writingAs();
   refresh(true);
 });
 
@@ -356,12 +385,7 @@ document.querySelector("#share")!.addEventListener("click", async () => {
 });
 
 if (base) {
-  startCustomer().catch(() => {
-    title.textContent = "Chat link not working";
-    subtitle.textContent = "";
-    status("This chat link does not work. Ask the shop for a new one.", true);
-    form.hidden = true;
-  });
+  startCustomer().catch(linkDead);
 } else {
   // The owner's simulator: a way back to the owner pages, which this page leaves out.
   const back = el("a", "icon-button chat-back");
@@ -374,8 +398,9 @@ if (base) {
     .then(() => select.dispatchEvent(new Event("change")))
     .catch((err) => status(`Cannot load customers: ${(err as Error).message}`, true));
 }
-setInterval(() => {
-  if (!waiting) refresh();
+const poll = setInterval(() => {
+  if (dead) clearInterval(poll);
+  else if (!waiting) refresh();
 }, POLL_MS);
 
 // Voice input with the browser's speech recognition (Chrome, Edge, Android). The
