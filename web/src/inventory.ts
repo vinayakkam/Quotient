@@ -3,6 +3,7 @@
 
 import "./theme.css";
 import "./theme";
+import "./shell";
 import { api, el, input, percentToBps, rupees, rupeesToPaise, say } from "./ui";
 
 type Product = {

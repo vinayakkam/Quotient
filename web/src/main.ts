@@ -1,5 +1,6 @@
 import "./theme.css";
 import "./theme";
+import "./shell";
 
 const statusEl = document.querySelector<HTMLSpanElement>("#status")!;
 const form = document.querySelector<HTMLFormElement>("#settings")!;

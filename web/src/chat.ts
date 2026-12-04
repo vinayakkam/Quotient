@@ -3,6 +3,7 @@
 
 import "./theme.css";
 import "./theme";
+import "./shell";
 import { authFetch } from "./auth";
 
 type Customer = { id: number; name: string; phone: string | null };

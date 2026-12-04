@@ -3,6 +3,7 @@
 
 import "./theme.css";
 import "./theme";
+import "./shell";
 import { api, el, rupees, say } from "./ui";
 
 type TableInfo = { name: string; rows: number; columns: string[] };
