@@ -150,6 +150,79 @@ pub async fn find_or_create_by_phone(
     Ok(Some((created, true)))
 }
 
+/// A customer with their totals, for the owner's customer list. `has_link` says whether
+/// a chat link is active; the token itself is not included.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct CustomerStats {
+    pub id: i64,
+    pub name: String,
+    pub phone: Option<String>,
+    pub gstin: Option<String>,
+    pub has_link: bool,
+    pub enquiries: i64,
+    pub orders: i64,
+    pub paid_paise: i64,
+    pub unpaid_paise: i64,
+    /// Newest of their enquiries and chat messages, if any.
+    pub last_seen: Option<String>,
+}
+
+/// Every customer with totals, most recently active first.
+pub async fn list_with_stats(pool: &SqlitePool) -> Result<Vec<CustomerStats>, DbError> {
+    sqlx::query_as(
+        "SELECT c.id, c.name, c.phone, c.gstin, c.link_token IS NOT NULL AS has_link,
+                (SELECT COUNT(*) FROM enquiries e WHERE e.customer_id = c.id) AS enquiries,
+                COUNT(o.id) AS orders,
+                COALESCE(SUM(CASE WHEN o.payment_status = 'paid' THEN q.total_paise END), 0) AS paid_paise,
+                COALESCE(SUM(CASE WHEN o.payment_status = 'unpaid' AND o.status = 'open'
+                                  THEN q.total_paise END), 0) AS unpaid_paise,
+                -- Two-argument MAX is NULL if either side is; compare as text instead.
+                NULLIF(MAX(COALESCE((SELECT MAX(created_at) FROM enquiries WHERE customer_id = c.id), ''),
+                           COALESCE((SELECT MAX(created_at) FROM chat_messages WHERE customer_id = c.id), '')),
+                       '') AS last_seen
+         FROM customers c
+         LEFT JOIN enquiries e2 ON e2.customer_id = c.id
+         LEFT JOIN quotes q ON q.enquiry_id = e2.id
+         LEFT JOIN orders o ON o.quote_id = q.id
+         GROUP BY c.id
+         ORDER BY last_seen IS NULL, last_seen DESC, c.name",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// One line of a customer's history: an enquiry, its latest quote and the order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct HistoryLine {
+    pub enquiry_id: i64,
+    pub raw_text: String,
+    pub enquiry_status: String,
+    pub created_at: String,
+    pub quote_id: Option<i64>,
+    pub total_paise: Option<i64>,
+    pub quote_status: Option<String>,
+    pub order_id: Option<i64>,
+    pub payment_status: Option<String>,
+    pub paid_at: Option<String>,
+}
+
+/// A customer's enquiries, newest first, each with its latest quote and order.
+pub async fn history(pool: &SqlitePool, customer_id: i64) -> Result<Vec<HistoryLine>, DbError> {
+    sqlx::query_as(
+        "SELECT e.id AS enquiry_id, e.raw_text, e.status AS enquiry_status, e.created_at,
+                q.id AS quote_id, q.total_paise, q.status AS quote_status,
+                o.id AS order_id, o.payment_status, o.paid_at
+         FROM enquiries e
+         LEFT JOIN quotes q ON q.id = (SELECT MAX(id) FROM quotes WHERE enquiry_id = e.id)
+         LEFT JOIN orders o ON o.quote_id = q.id
+         WHERE e.customer_id = ?
+         ORDER BY e.id DESC LIMIT 200",
+    )
+    .bind(customer_id)
+    .fetch_all(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +290,35 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn stats_and_history() {
+        let path = std::env::temp_dir().join(format!("quotient-customer-stats-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let pool = crate::connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        crate::seed(&pool).await.unwrap();
+        // Ramesh (enquiries 1 and 6): one paid order Rs 212.40, one unpaid Rs 9.44.
+        let line = |p, qty| crate::quote::LineInput { product_id: p, qty, unit_price_paise: None };
+        let q1 = crate::quote::create_quote(&pool, 1, &[line(1, 1)]).await.unwrap();
+        let q2 = crate::quote::create_quote(&pool, 6, &[line(7, 1)]).await.unwrap();
+        let o1 = crate::order::create_order(&pool, q1.id).await.unwrap();
+        crate::order::create_order(&pool, q2.id).await.unwrap();
+        crate::payment::mark_paid(&pool, o1.id, None).await.unwrap();
+        new_link(&pool, 1).await.unwrap();
+
+        let all = list_with_stats(&pool).await.unwrap();
+        assert_eq!(all.len(), 10);
+        let r = all.iter().find(|c| c.id == 1).unwrap();
+        assert_eq!((r.enquiries, r.orders, r.paid_paise, r.unpaid_paise, r.has_link), (2, 2, 21_240, 944, true));
+        assert!(r.last_seen.is_some());
+        let none = all.iter().find(|c| c.id == 3).unwrap();
+        assert_eq!((none.orders, none.paid_paise, none.has_link), (0, 0, false));
+        assert!(!serde_json::to_string(&all).unwrap().contains("link_token"), "token never listed");
+
+        let h = history(&pool, 1).await.unwrap();
+        assert_eq!(h.iter().map(|l| l.enquiry_id).collect::<Vec<_>>(), [6, 1]);
+        assert_eq!((h[1].order_id, h[1].payment_status.as_deref()), (Some(o1.id), Some("paid")));
+        assert!(history(&pool, 999).await.unwrap().is_empty());
     }
 }
