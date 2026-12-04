@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Quotient inventory</title>
+    <style>
+      section { margin-top: 28px; }
+      .filters, .form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
+      .form input { width: 140px; }
+      .form input.wide { width: 240px; }
+      td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      td.actions { white-space: nowrap; }
+      tr.editing td { background: var(--surface); }
+      .row-form { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 6px 0; }
+      .row-form input { width: 110px; }
+      .row-form input.wide { width: 200px; }
+      .table-wrap { overflow-x: auto; }
+      #flash { min-height: 1.5em; }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Pages"><a href="/">Settings</a><a href="/chat.html">Customer chat</a><a href="/owner.html">Owner</a><a href="/inventory.html" aria-current="page">Inventory</a><a href="/database.html">Database</a></nav>
+    <h1>Inventory</h1>
+    <p class="meta">Prices and GST changes apply to new quotes; quotes already drafted keep their numbers. Every change is in the audit log.</p>
+    <p id="flash" role="status"></p>
+
+    <section aria-labelledby="products-h">
+      <h2 id="products-h">Products</h2>
+      <div class="filters">
+        <input id="search" type="search" placeholder="Search name or SKU" aria-label="Search name or SKU" />
+        <select id="category" aria-label="Category"><option value="">All categories</option></select>
+        <span id="count" class="meta"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col">Product</th><th scope="col">SKU</th><th scope="col">Category</th><th scope="col">Price</th><th scope="col">GST</th><th scope="col">Stock</th><th scope="col">Actions</th></tr>
+          </thead>
+          <tbody id="products"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="add-h">
+      <h2 id="add-h">Add product</h2>
+      <form id="add" class="form"></form>
+    </section>
+
+    <section aria-labelledby="gst-h">
+      <h2 id="gst-h">GST for a whole category</h2>
+      <p class="meta">For a slab change. Sets the rate on every product in the category.</p>
+      <form id="gst" class="form"></form>
+    </section>
+
+    <datalist id="gst-slabs">
+      <option value="0"></option><option value="0.25"></option><option value="3"></option><option value="5"></option>
+      <option value="12"></option><option value="18"></option><option value="28"></option><option value="40"></option>
+    </datalist>
+
+    <script type="module" src="/src/inventory.ts"></script>
+  </body>
+</html>
