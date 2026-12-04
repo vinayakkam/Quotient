@@ -200,7 +200,10 @@ pub async fn resume(pool: &SqlitePool, approval_id: i64) -> Result<Resumed, Flow
     };
     Ok(match a.status.as_str() {
         "approved" => {
-            quote::set_quote_status(pool, quote_id, "approved").await?;
+            // Only the first resume moves it on; a sent quote stays sent.
+            if quote::quote_status(pool, quote_id).await?.as_deref() == Some("pending_approval") {
+                quote::set_quote_status(pool, quote_id, "approved").await?;
+            }
             let customer_message = a.payload["customer_message"]
                 .as_str()
                 .map(str::to_owned)
