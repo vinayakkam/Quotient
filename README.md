@@ -44,6 +44,8 @@ cargo test -p quotient-server e2e
 
 `GET /api/audit` lists the audit log newest first; `?actor=` (agent, owner, customer, system), `?action=` (an action such as `order.paid` or a group such as `tool`) and `?before=<id>` filter and page it. `GET /api/audit/actions` counts each action.
 
+Tax invoice: once an order is paid, `GET /api/orders/{id}/invoice.pdf` (and the customer's own `/api/c/{token}/orders/{id}/invoice.pdf`) gives a GST tax invoice: invoice number per financial year, shop and customer GSTIN, place of supply, HSN per line, CGST + SGST within the shop's state or IGST across states, and the total in words. Marking an order paid sends it to the customer's chat. Set `SHOP_GSTIN` and `SHOP_ADDRESS` in settings first.
+
 `POST /api/enquiries` with `{"channel": "phone" | "walk_in", "customer_id": 1 | "phone": "98…" | "name": "…", "text": "…"}` records an enquiry the owner took by phone or at the counter and runs the assistant on it. Nothing is sent to the customer; the draft waits for approval.
 
 Try the agent from the command line (needs `GROQ_API_KEY`; uses the demo data):
