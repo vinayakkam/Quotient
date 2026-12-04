@@ -8,7 +8,14 @@ async fn main() {
     let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
     let addr = format!("0.0.0.0:{port}");
 
-    let app = Router::new().route("/api/health", get(|| async { "ok" }));
+    let db_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://quotient.db".into());
+    let db = quotient_core::connect(&db_url)
+        .await
+        .unwrap_or_else(|e| panic!("cannot open database {db_url}: {e}"));
+
+    let app = Router::new()
+        .route("/api/health", get(|| async { "ok" }))
+        .with_state(db);
 
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
