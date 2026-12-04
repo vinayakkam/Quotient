@@ -9,8 +9,9 @@
 
 use std::process::ExitCode;
 
-use quotient_agent::{Client, Outcome, Resumed, draft_quote, resume};
+use quotient_agent::{Client, Outcome, Resumed, draft_quote, on_decision};
 use quotient_core::enquiry;
+use quotient_core::payment::Payee;
 
 const USAGE: &str = "usage:\n  quotient-cli --enquiry <id>\n  quotient-cli --customer <id> \"<message>\"\n  quotient-cli --resume <approval_id>";
 
@@ -48,16 +49,29 @@ async fn run() -> Result<(), String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     if let ["--resume", id] = args.as_slice() {
-        match resume(&pool, id_arg(id)?)
+        let payee = std::env::var("SHOP_UPI_ID").ok().map(|vpa| Payee {
+            vpa,
+            name: std::env::var("SHOP_NAME").unwrap_or_else(|_| "Quotient Demo Store".into()),
+        });
+        let (resumed, sent) = on_decision(&pool, id_arg(id)?, payee.as_ref())
             .await
-            .map_err(|e| e.to_string())?
-        {
-            Resumed::Send {
-                quote_id,
-                customer_message,
-                ..
-            } => {
-                println!("quote {quote_id} approved; message for the customer:\n{customer_message}")
+            .map_err(|e| e.to_string())?;
+        match resumed {
+            Resumed::Send { quote_id, .. } => {
+                let msg = sent.expect("approved quotes are sent");
+                println!(
+                    "quote {quote_id} approved and sent to customer {}:\n{}",
+                    msg.customer_id, msg.text
+                );
+                for (label, url) in [
+                    ("pdf", msg.pdf_url),
+                    ("upi", msg.upi_url),
+                    ("qr", msg.qr_url),
+                ] {
+                    if let Some(url) = url {
+                        println!("  {label}: {url}");
+                    }
+                }
             }
             Resumed::Replanned {
                 old_quote_id,
