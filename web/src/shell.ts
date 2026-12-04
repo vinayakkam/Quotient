@@ -5,6 +5,7 @@
 // Slots other tasks fill in: #global-search (P2/T26), #notify-count (P1/T31).
 
 import "./shell.css";
+import { askPermissionOnce, startNotifications } from "./notify";
 import { installButton } from "./pwa";
 import { cycleTheme, savedTheme, type Theme } from "./theme";
 
@@ -149,8 +150,11 @@ function topBar() {
   bell.setAttribute("aria-label", "Pending approvals");
   const count = make("span", "count");
   count.id = "notify-count";
+  count.dataset.notifyCount = "";
   count.hidden = true;
   bell.append(icon("bell"), count);
+  bell.title = "Pending approvals. Click once to allow alerts for new ones.";
+  bell.addEventListener("click", askPermissionOnce);
 
   bar.append(brand, search, bell, installButton("Install"), themeButton());
   return bar;
@@ -170,7 +174,16 @@ function tabBar() {
   const all = GROUPS.flatMap((g) => g.links);
   const bar = make("nav", "tabbar");
   bar.setAttribute("aria-label", "Main");
-  for (const name of TABS) bar.append(navLink(all.find((l) => l.label === name)!, "tab"));
+  for (const name of TABS) {
+    const tab = navLink(all.find((l) => l.label === name)!, "tab");
+    if (name === "Approvals") {
+      const count = make("span", "count");
+      count.dataset.notifyCount = "";
+      count.hidden = true;
+      tab.append(count);
+    }
+    bar.append(tab);
+  }
 
   const more = make("details", "more");
   const summary = make("summary", "tab");
@@ -208,15 +221,15 @@ function mount() {
   frame.append(sidebar(), main);
   body.prepend(skip, topBar(), frame, tabBar());
   body.classList.add("has-shell");
+  startNotifications();
 }
 
-/// Shows the pending-approval count in the top bar (P1/T31 keeps it current).
+/// Shows a pending-approval count now (notify.ts keeps it current by polling).
 export function setNotifyCount(n: number) {
-  const c = document.querySelector<HTMLSpanElement>("#notify-count");
-  if (!c) return;
-  c.hidden = n <= 0;
-  c.textContent = n > 99 ? "99+" : String(n);
-  c.parentElement?.setAttribute("aria-label", `Pending approvals: ${n}`);
+  for (const c of document.querySelectorAll<HTMLElement>("[data-notify-count]")) {
+    c.hidden = n <= 0;
+    c.textContent = n > 99 ? "99+" : String(n);
+  }
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount);
