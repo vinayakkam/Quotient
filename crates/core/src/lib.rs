@@ -5,6 +5,7 @@ use std::str::FromStr;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 
 pub mod catalog;
+pub mod quote;
 
 pub use sqlx::Error as DbError;
 
