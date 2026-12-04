@@ -80,6 +80,15 @@ async fn convert(
     if b.text.trim().is_empty() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "paste some data first".into()));
     }
+    // The assistant reads at most this much; cutting the rest off silently would drop
+    // products from the file without the owner noticing.
+    let max = quotient_agent::import_ai::MAX_INPUT;
+    if b.text.chars().count() > max {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            format!("that is more than {max} characters; paste the list in parts"),
+        ));
+    }
     let llm = match s.llm.clone() {
         Some(c) => c,
         None => llm_client(&s.db).await?.ok_or_else(|| {
@@ -125,5 +134,10 @@ mod tests {
         assert_eq!(s, StatusCode::BAD_REQUEST);
         let (s, _) = call("POST", "/api/data/convert", "{\"text\": \"  \"}".into()).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
+        // Too long: refused before any model call, instead of quietly cut.
+        let long = json!({ "text": "x".repeat(quotient_agent::import_ai::MAX_INPUT + 1) }).to_string();
+        let (s, body) = call("POST", "/api/data/convert", long).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("in parts"));
     }
 }
