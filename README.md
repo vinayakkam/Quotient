@@ -63,4 +63,4 @@ Requests without a valid Twilio signature are refused. The tunnel reaches every 
 - To use the owner or chat pages from another device, set `HOST=0.0.0.0`, `OWNER_TOKEN` (at least 16 random characters) and `ALLOWED_HOSTS` (this machine's LAN address); the page asks for the token once. Settings still change only on this machine.
 - Only `Host` values for this machine, the configured public URL and `ALLOWED_HOSTS` are served, which blocks DNS-rebinding attacks from web pages.
 - `/api/health` and the Twilio webhook (checked by Twilio's signature) are the only routes open to everyone.
-- There is no rate limit on `/api/chat`; keep the token private, since each message costs a Groq call.
+- Each customer (`/api/chat`) and each WhatsApp number may send `CHAT_MESSAGES_PER_MINUTE` messages a minute (default 10), since every message costs a Groq call. Keep the owner token private all the same.

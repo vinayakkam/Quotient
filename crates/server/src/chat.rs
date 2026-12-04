@@ -20,7 +20,10 @@ use quotient_core::{
 };
 use serde::Deserialize;
 
+use std::sync::Arc;
+
 use crate::ApiError;
+use crate::limit::RateLimit;
 
 #[derive(Clone)]
 struct ChatState {
@@ -28,6 +31,8 @@ struct ChatState {
     /// Fixed client for tests; `None` reads the Groq key from settings on every request,
     /// so a key saved in the settings panel works without a restart.
     llm: Option<Client>,
+    /// Messages per customer per minute (each one runs the model).
+    limit: Arc<RateLimit>,
 }
 
 pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
@@ -35,7 +40,7 @@ pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
         .route("/api/chat", post(send))
         .route("/api/chat/{customer_id}", get(thread))
         .route("/api/customers", get(customers))
-        .with_state(ChatState { db, llm })
+        .with_state(ChatState { db, llm, limit: Arc::new(RateLimit::from_env()) })
 }
 
 /// `customer_id`, or `phone` (+ optional `name`) for a customer who may be new.
@@ -85,6 +90,12 @@ async fn send(
     };
     let customer_id =
         resolve_customer(&s.db, m.customer_id, m.phone.as_deref(), m.name.as_deref()).await?;
+    if !s.limit.allow(&format!("customer:{customer_id}")) {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many messages from this customer; wait a minute".into(),
+        ));
+    }
     Ok(Json(
         handle_message(&llm, &s.db, customer_id, &m.message).await?,
     ))
@@ -295,5 +306,21 @@ mod tests {
         assert_eq!(s, StatusCode::BAD_REQUEST);
         let (s, _) = call(&app, "POST", "/api/chat", Some(json!({ "message": "hi" }))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn chat_is_limited_per_customer() {
+        let app = router(db("limit").await, Some(fake_groq().await));
+        // Ten messages a minute per customer; each runs the model.
+        for _ in 0..10 {
+            let (s, _) = call(&app, "POST", "/api/chat", Some(json!({ "customer_id": 2, "message": "need wire" }))).await;
+            assert_eq!(s, StatusCode::OK);
+        }
+        let (s, body) = call(&app, "POST", "/api/chat", Some(json!({ "customer_id": 2, "message": "need wire" }))).await;
+        assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+        assert!(body["error"].as_str().unwrap().contains("too many messages"));
+        // Another customer still gets through.
+        let (s, _) = call(&app, "POST", "/api/chat", Some(json!({ "customer_id": 3, "message": "need wire" }))).await;
+        assert_eq!(s, StatusCode::OK);
     }
 }

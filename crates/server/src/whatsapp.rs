@@ -9,7 +9,7 @@
 //! could post messages as any phone number. Until Twilio is configured in settings
 //! (account SID, auth token, WhatsApp sender, public URL) the webhook answers 503.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
     Form, Router,
@@ -30,6 +30,8 @@ use quotient_core::{
 use serde_json::json;
 use sha1::Sha1;
 
+use crate::limit::RateLimit;
+
 const PATH: &str = "/api/whatsapp/webhook";
 const OFFLINE_TEXT: &str =
     "Thank you! We have received your message and our team will get back to you shortly.";
@@ -39,12 +41,14 @@ struct WhatsAppState {
     db: SqlitePool,
     /// Fixed client for tests; `None` reads the Groq key from settings per request.
     llm: Option<Client>,
+    /// Messages per phone number per minute: anyone can message the shop's number.
+    limit: Arc<RateLimit>,
 }
 
 pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
     Router::new()
         .route(PATH, post(webhook))
-        .with_state(WhatsAppState { db, llm })
+        .with_state(WhatsAppState { db, llm, limit: Arc::new(RateLimit::from_env()) })
 }
 
 /// Twilio's signature: base64(HMAC-SHA1(auth_token, url + each sorted key and value)).
@@ -129,6 +133,12 @@ async fn webhook(
     let name = params.get("ProfileName").map(String::as_str);
     if text.is_empty() {
         return twiml("Please send your order as a text message.");
+    }
+    // Checked before the customer lookup, so a flood creates no records and no model calls.
+    // A 200 with TwiML, so Twilio does not retry.
+    if !s.limit.allow(&format!("phone:{phone}")) {
+        tracing::warn!("WhatsApp rate limit hit for {phone}");
+        return twiml("You are sending messages very fast. Please wait a minute and try again.");
     }
 
     let reply = async {
@@ -326,6 +336,34 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!((c.0.name.as_str(), c.1), ("Asha", false));
+    }
+
+    #[tokio::test]
+    async fn a_flooding_phone_is_slowed_down_per_number() {
+        let db = configured("flood").await;
+        let app = router(db.clone(), Some(fake_groq().await));
+        let url = format!("{BASE}{PATH}");
+        let send = |from: &'static str| {
+            let app = app.clone();
+            let url = url.clone();
+            async move {
+                let p = params(from, "blue pipe chahiye");
+                post_webhook(&app, &p, &signature("secret-token", &url, &p)).await
+            }
+        };
+        // Unsigned junk does not use up the real customer's budget.
+        for _ in 0..20 {
+            post_webhook(&app, &params("+919000000005", "spam"), "forged").await;
+        }
+        for _ in 0..10 {
+            let (s, body) = send("+919000000005").await;
+            assert!(s == StatusCode::OK && body.contains("Which size"), "{body}");
+        }
+        let (s, body) = send("+919000000005").await;
+        assert_eq!(s, StatusCode::OK, "200 so Twilio does not retry");
+        assert!(body.contains("very fast"), "{body}");
+        // Another number is unaffected.
+        assert!(send("+919000000006").await.1.contains("Which size"));
     }
 
     #[tokio::test]
