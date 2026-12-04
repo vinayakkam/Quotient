@@ -5,6 +5,7 @@
 import "./theme.css";
 import "./theme";
 import "./shell";
+import { newEnquiryButton } from "./new-enquiry";
 import { ago, api, el, rupees, say } from "./ui";
 
 type Row = {
@@ -33,6 +34,8 @@ const STATUS: Record<string, string> = {
 };
 
 const flash = document.querySelector<HTMLParagraphElement>("#flash")!;
+// The owner types in a phone call or walk-in from here (P2/T27).
+document.querySelector("h1")?.after(newEnquiryButton(() => loadList()));
 const listEl = document.querySelector<HTMLDivElement>("#list")!;
 const countEl = document.querySelector<HTMLParagraphElement>("#count")!;
 const detailEl = document.querySelector<HTMLElement>("#detail")!;

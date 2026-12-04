@@ -5,6 +5,7 @@
 import "./theme.css";
 import "./theme";
 import "./shell";
+import { newEnquiryButton } from "./new-enquiry";
 import { ago, api, el, rupees, say } from "./ui";
 
 type Kpi = { today: number; yesterday: number; change_pct: number | null };
@@ -34,6 +35,8 @@ type Activity = { title: string; detail: string; customer: string | null; at: st
 
 const REFRESH_MS = 15_000;
 const flash = document.querySelector<HTMLParagraphElement>("#flash")!;
+// The owner types in a phone call or walk-in from here (P2/T27).
+document.querySelector("h1")?.after(newEnquiryButton(() => load()));
 const kpisEl = document.querySelector<HTMLElement>("#kpis")!;
 const pendingEl = document.querySelector<HTMLDivElement>("#pending")!;
 const chatEl = document.querySelector<HTMLDivElement>("#chat")!;

@@ -15,6 +15,7 @@ const ACTOR: Record<string, string> = { agent: "Agent", owner: "You", customer: 
 /// Plain words for each action; anything new falls back to its code name.
 const LABEL: Record<string, string> = {
   "enquiry.received": "Enquiry received",
+  "enquiry.entered": "Enquiry typed in by you",
   "enquiry.parsed": "Enquiry read",
   "enquiry.timing": "Enquiry handled",
   "enquiry.failed": "Enquiry failed",
