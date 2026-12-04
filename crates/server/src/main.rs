@@ -105,6 +105,7 @@ fn app(db: SqlitePool) -> Router {
         .route("/api/orders/{id}/remind", post(remind_order))
         .route("/api/metrics", get(get_metrics))
         .route("/api/dashboard", get(get_dashboard))
+        .route("/api/metrics/daily", get(get_daily))
         .route("/api/activity", get(get_activity))
         .route("/api/chats", get(recent_chats))
         .route("/api/search", get(get_search))
@@ -368,6 +369,25 @@ async fn get_search(
     Ok(Json(search::search(&db, &q.q, q.limit.unwrap_or(5)).await?))
 }
 
+#[derive(serde::Deserialize)]
+struct DailyQuery {
+    days: Option<i64>,
+    tz_offset_minutes: Option<i32>,
+}
+
+/// One row per shop day (oldest first, zeros on quiet days) for the metrics charts.
+/// `?days=` 1 to 90 (default 14).
+async fn get_daily(
+    State(db): State<SqlitePool>,
+    Query(q): Query<DailyQuery>,
+) -> Result<Json<Vec<dashboard::Day>>, ApiError> {
+    let offset = q.tz_offset_minutes.unwrap_or(dashboard::IST_OFFSET_MINUTES);
+    if !(-720..=840).contains(&offset) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "tz_offset_minutes must be between -720 and 840".into()));
+    }
+    Ok(Json(dashboard::daily(&db, "now", offset, baseline_minutes(), q.days.unwrap_or(14)).await?))
+}
+
 /// Today's KPIs against yesterday, and the pending approvals count.
 async fn get_dashboard(
     State(db): State<SqlitePool>,
@@ -602,6 +622,9 @@ mod tests {
         assert_eq!((d["orders_paid"]["today"].clone(), d["orders_paid"]["change_pct"].clone()), (json!(1), json!(null)));
         assert_eq!(d["time_saved"]["baseline_minutes"], 12);
         assert!(d["pending_approvals"].is_i64());
+        let (s, days) = call(&app, "GET", "/api/metrics/daily?days=7", None).await;
+        assert_eq!((s, days.as_array().map(Vec::len)), (StatusCode::OK, Some(7)));
+        assert_eq!(days[6]["orders_paid"], 1, "today is the last row");
         let (s, _) = call(&app, "GET", "/api/dashboard?tz_offset_minutes=9999", None).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
 

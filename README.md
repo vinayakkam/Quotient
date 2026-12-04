@@ -22,7 +22,7 @@ cargo run -p quotient-server   # API on http://localhost:3000
 cd web && pnpm install && pnpm dev   # web on http://localhost:5173, proxies /api to :3000
 ```
 
-Pages: `/dashboard.html` home (today's KPIs, pending approvals, latest chat, shop activity), `/approvals.html` waiting and decided approvals, `/enquiries.html` every enquiry with detail and retry, `/orders.html` orders with mark paid, send reminder and payment link, `/customers.html` customers with history, GSTIN and chat link, `/` settings, `/chat.html` customer chat, `/owner.html` owner view (metrics, approval queue, orders with Mark paid, audit log), `/catalog.html` products, stock, GST and HSN, `/database.html` read-only view of every table.
+Pages: `/dashboard.html` home (today's KPIs, pending approvals, latest chat, shop activity), `/approvals.html` waiting and decided approvals, `/enquiries.html` every enquiry with detail and retry, `/orders.html` orders with mark paid, send reminder and payment link, `/customers.html` customers with history, GSTIN and chat link, `/metrics.html` totals and per-day charts, `/` settings, `/chat.html` customer chat, `/owner.html` owner view (metrics, approval queue, orders with Mark paid, audit log), `/catalog.html` products, stock, GST and HSN, `/database.html` read-only view of every table.
 
 Inventory endpoints (owner only): `GET/POST /api/products`, `GET/PATCH /api/products/{id}` (name, unit, price, GST, HSN, category), `POST /api/products/{id}/restock` `{qty, note?}`, `PUT /api/products/{id}/stock` `{stock_qty, reason}`, `PUT /api/categories/{category}/gst` `{gst_rate_bps}`. Read-only database: `GET /api/db`, `GET /api/db/{table}?q=&limit=&offset=` (settings values are never shown). Every change is in the audit log; quotes already drafted keep their prices.
 
@@ -40,7 +40,7 @@ cargo test -p quotient-server e2e
 
 `GET /api/activity?limit=&before=` is the shop activity feed (quotes approved and sent, payments, reminders, restocks, with the customer), newest first. `GET /api/search?q=` searches enquiries, orders, customers and products by text, phone, SKU, HSN or GSTIN, and jumps by reference (`ORD-21`, `Q-9`, `ENQ-7`, `#7`).
 
-`GET /api/metrics` shows the demo numbers: time per enquiry and minutes saved against a manual baseline (`METRICS_BASELINE_MINUTES`, default 12), actions done automatically against those the owner approved, errors recovered, and orders and revenue.
+`GET /api/metrics` shows the demo numbers: time per enquiry and minutes saved against a manual baseline (`METRICS_BASELINE_MINUTES`, default 12), actions done automatically against those the owner approved, errors recovered, and orders and revenue. `GET /api/metrics/daily?days=14` gives the same per shop day (enquiries, quotes sent, orders paid, money in, minutes saved) for the charts.
 
 Try the agent from the command line (needs `GROQ_API_KEY`; uses the demo data):
 

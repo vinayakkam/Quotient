@@ -160,6 +160,58 @@ pub async fn dashboard(
     })
 }
 
+/// One shop day of activity, for the metrics charts.
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+pub struct Day {
+    /// `YYYY-MM-DD` in the shop's time zone.
+    pub date: String,
+    pub enquiries: i64,
+    pub quotes_sent: i64,
+    pub orders_paid: i64,
+    pub paid_paise: i64,
+    /// Owner minutes saved on that day's quoted enquiries (baseline minus agent time).
+    pub saved_minutes: f64,
+}
+
+/// The last `days` (1 to 90) shop days ending with the day of `now`, oldest first, with a
+/// row for every day (zeros on quiet days) so charts keep an even time axis.
+pub async fn daily(
+    pool: &SqlitePool,
+    now: &str,
+    offset_minutes: i32,
+    baseline_minutes: i64,
+    days: i64,
+) -> Result<Vec<Day>, DbError> {
+    let shift = format!("{offset_minutes:+} minutes");
+    let days = days.clamp(1, 90);
+    sqlx::query_as(
+        "WITH RECURSIVE d(n, date) AS (
+             SELECT 0, date(?1, ?2, printf('-%d days', ?3 - 1))
+             UNION ALL SELECT n + 1, date(date, '+1 day') FROM d WHERE n + 1 < ?3)
+         SELECT d.date,
+                (SELECT COUNT(*) FROM enquiries WHERE date(created_at, ?2) = d.date) AS enquiries,
+                (SELECT COUNT(*) FROM (
+                     SELECT MIN(date(created_at, ?2)) AS day FROM audit_log
+                     WHERE action = 'chat.sent' AND json_extract(details_json, '$.quote_id') IS NOT NULL
+                     GROUP BY json_extract(details_json, '$.quote_id')) WHERE day = d.date) AS quotes_sent,
+                (SELECT COUNT(*) FROM orders
+                 WHERE payment_status = 'paid' AND date(paid_at, ?2) = d.date) AS orders_paid,
+                (SELECT COALESCE(SUM(q.total_paise), 0) FROM orders o JOIN quotes q ON q.id = o.quote_id
+                 WHERE o.payment_status = 'paid' AND date(o.paid_at, ?2) = d.date) AS paid_paise,
+                ROUND((SELECT COALESCE(SUM(MAX(?4 * 60000 - CAST(json_extract(details_json, '$.total_ms') AS INTEGER), 0)), 0)
+                       FROM audit_log
+                       WHERE action = 'enquiry.timing' AND json_extract(details_json, '$.outcome') = 'quoted'
+                         AND date(created_at, ?2) = d.date) / 60000.0, 1) AS saved_minutes
+         FROM d ORDER BY d.date",
+    )
+    .bind(now)
+    .bind(&shift)
+    .bind(days)
+    .bind(baseline_minutes)
+    .fetch_all(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,5 +332,24 @@ mod tests {
         assert_eq!(d.pending_approvals, 1);
         // SQLite's 'now' works as the clock.
         assert_eq!(dashboard(&pool, "now", IST_OFFSET_MINUTES, 12).await.unwrap().date.len(), 10);
+    }
+
+    #[tokio::test]
+    async fn daily_series_has_every_day() {
+        let pool = db("daily").await;
+        enquiry_at(&pool, "2026-12-04 01:00:00").await; // 4 Dec IST
+        enquiry_at(&pool, "2026-12-02 06:00:00").await; // 2 Dec IST
+        paid_at(&pool, "2026-12-04 03:00:00", 1).await;
+        audit_at(&pool, "2026-12-04 02:00:00", "chat.sent", json!({ "quote_id": 1 })).await;
+        audit_at(&pool, "2026-12-04 01:00:00", "enquiry.timing", json!({ "outcome": "quoted", "total_ms": 18_000 })).await;
+
+        let days = daily(&pool, NOW, IST_OFFSET_MINUTES, 12, 4).await.unwrap();
+        assert_eq!(days.iter().map(|d| d.date.as_str()).collect::<Vec<_>>(), ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]);
+        assert_eq!(days.iter().map(|d| d.enquiries).collect::<Vec<_>>(), [0, 1, 0, 1]);
+        let today = &days[3];
+        assert_eq!((today.quotes_sent, today.orders_paid, today.paid_paise), (1, 1, 21_240));
+        assert_eq!(today.saved_minutes, 11.7); // 12 min - 18 s
+        assert_eq!(days[0].saved_minutes, 0.0);
+        assert_eq!(daily(&pool, NOW, IST_OFFSET_MINUTES, 12, 500).await.unwrap().len(), 90, "capped");
     }
 }

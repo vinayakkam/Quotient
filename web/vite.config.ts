@@ -18,6 +18,7 @@ export default defineConfig({
         editQuote: resolve(__dirname, "edit-quote.html"),
         catalog: resolve(__dirname, "catalog.html"),
         database: resolve(__dirname, "database.html"),
+        metrics: resolve(__dirname, "metrics.html"),
       },
     },
   },
