@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS customers (
     id     INTEGER PRIMARY KEY,
     name   TEXT NOT NULL,
     phone  TEXT UNIQUE,                                   -- NULL allowed for chat-only customers
-    notes  TEXT
+    notes  TEXT,
+    gstin  TEXT                                           -- B2B customers only
 );
 
 CREATE TABLE IF NOT EXISTS enquiries (

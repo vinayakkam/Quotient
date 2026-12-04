@@ -11,19 +11,32 @@ pub struct Customer {
     pub name: String,
     pub phone: Option<String>,
     pub notes: Option<String>,
+    /// GST number for business customers (B2B), printed on their quotes.
+    pub gstin: Option<String>,
 }
 
 pub async fn list_customers(pool: &SqlitePool) -> Result<Vec<Customer>, DbError> {
-    sqlx::query_as("SELECT id, name, phone, notes FROM customers ORDER BY id")
+    sqlx::query_as("SELECT id, name, phone, notes, gstin FROM customers ORDER BY id")
         .fetch_all(pool)
         .await
 }
 
 pub async fn get_customer(pool: &SqlitePool, id: i64) -> Result<Option<Customer>, DbError> {
-    sqlx::query_as("SELECT id, name, phone, notes FROM customers WHERE id = ?")
+    sqlx::query_as("SELECT id, name, phone, notes, gstin FROM customers WHERE id = ?")
         .bind(id)
         .fetch_optional(pool)
         .await
+}
+
+/// Set or clear (`None`) a customer's GSTIN. The caller validates it first.
+/// Returns false if there is no such customer.
+pub async fn set_gstin(pool: &SqlitePool, id: i64, gstin: Option<&str>) -> Result<bool, DbError> {
+    let done = sqlx::query("UPDATE customers SET gstin = ? WHERE id = ?")
+        .bind(gstin)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 /// Keep `+` and digits; a usable number has 8 to 15 digits.
@@ -50,7 +63,7 @@ pub async fn find_or_create_by_phone(
         return Ok(None);
     };
     let existing: Option<Customer> =
-        sqlx::query_as("SELECT id, name, phone, notes FROM customers WHERE phone = ?")
+        sqlx::query_as("SELECT id, name, phone, notes, gstin FROM customers WHERE phone = ?")
             .bind(&phone)
             .fetch_optional(pool)
             .await?;
@@ -64,7 +77,7 @@ pub async fn find_or_create_by_phone(
     let created: Customer = sqlx::query_as(
         "INSERT INTO customers (name, phone, notes) VALUES (?, ?, 'Added from chat')
          ON CONFLICT(phone) DO UPDATE SET phone = excluded.phone
-         RETURNING id, name, phone, notes",
+         RETURNING id, name, phone, notes, gstin",
     )
     .bind(name)
     .bind(&phone)

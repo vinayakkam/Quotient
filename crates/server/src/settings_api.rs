@@ -18,6 +18,7 @@ use axum::{
 };
 use quotient_core::{
     SqlitePool,
+    gstin,
     payment::valid_vpa,
     settings::{self, KEYS, Source},
 };
@@ -131,7 +132,17 @@ async fn write(
                 format!("`{text}` is not a valid UPI id (name@bank)"),
             ));
         }
-        updates.push((*key, text.to_owned()));
+        let text = if *key == settings::SHOP_GSTIN && !text.is_empty() {
+            gstin::normalize(text).ok_or_else(|| {
+                ApiError(
+                    StatusCode::BAD_REQUEST,
+                    format!("`{text}` is not a valid GSTIN (15 characters, e.g. 27AAPFU0939F1ZV)"),
+                )
+            })?
+        } else {
+            text.to_owned()
+        };
+        updates.push((*key, text));
     }
     for (key, text) in &updates {
         settings::set_setting(&db, key, Some(text)).await?;
@@ -223,6 +234,11 @@ mod tests {
         assert_eq!(s, StatusCode::BAD_REQUEST);
         let (s, _) = call(&app, "PUT", Some(json!({ "shop_name": 5 }))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
+
+        let (s, _) = call(&app, "PUT", Some(json!({ "shop_gstin": "27AAPFU0939F1ZX" }))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (_, out) = call(&app, "PUT", Some(json!({ "shop_gstin": "27aapfu0939f1zv" }))).await;
+        assert_eq!(out["shop_gstin"]["value"], "27AAPFU0939F1ZV");
 
         let (s, out) = call(&app, "GET", None).await;
         assert_eq!(

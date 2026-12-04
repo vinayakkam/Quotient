@@ -7,7 +7,7 @@ use quotient_core::{
     chat::{self, Attachments, ChatMessage, Direction},
     customer, enquiry, order,
     payment::{self, Payee},
-    quote,
+    quote, settings,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -221,11 +221,19 @@ pub async fn deliver_quote(
             Err(e) => payment_error = Some(e.to_string()),
         }
     }
-    let body = if files.upi_url.is_some() {
-        format!("{text}\nPay by UPI with the link or QR code below.")
-    } else {
-        text.to_owned()
-    };
+    let mut body = text.to_owned();
+    if let Some(g) = settings::shop(pool).await?.gstin {
+        body += &format!("\nOur GSTIN: {g}");
+    }
+    if let Some(g) = customer::get_customer(pool, enq.customer_id)
+        .await?
+        .and_then(|c| c.gstin)
+    {
+        body += &format!("\nYour GSTIN on this quote: {g}");
+    }
+    if files.upi_url.is_some() {
+        body += "\nPay by UPI with the link or QR code below.";
+    }
 
     let msg = chat::add_outbound(pool, enq.customer_id, &body, Some(enquiry_id), &files).await?;
     quote::set_quote_status(pool, quote_id, "sent").await?;
@@ -376,6 +384,12 @@ mod tests {
         decide(&pool, a, Decision::Approve { note: None })
             .await
             .unwrap();
+        settings::set_setting(&pool, settings::SHOP_GSTIN, Some("27AAPFU0939F1ZV"))
+            .await
+            .unwrap();
+        customer::set_gstin(&pool, 1, Some("29AAGCB7383J1Z4"))
+            .await
+            .unwrap();
 
         let (resumed, sent) = on_decision(&pool, a, Some(&payee("demostore@okaxis")))
             .await
@@ -384,6 +398,15 @@ mod tests {
         let msg = sent.unwrap();
         assert_eq!((msg.customer_id, msg.direction.as_str()), (1, "out"));
         assert!(msg.text.contains("PVC Pipe 1/2 inch") && msg.text.contains("Pay by UPI"));
+        assert!(
+            msg.text.contains("Our GSTIN: 27AAPFU0939F1ZV"),
+            "{}",
+            msg.text
+        );
+        assert!(
+            msg.text
+                .contains("Your GSTIN on this quote: 29AAGCB7383J1Z4")
+        );
         assert_eq!(msg.pdf_url, Some(format!("/api/quotes/{q}/pdf")));
         let upi = msg.upi_url.unwrap();
         assert!(

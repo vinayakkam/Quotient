@@ -3,12 +3,13 @@
 //! POST /api/chat                 {"customer_id": 1, "message": "..."} -> ChatReply
 //! GET  /api/chat/{customer_id}   the customer's thread, oldest first
 //! GET  /api/customers
+//! PUT  /api/customers/{id}/gstin {"gstin": "27AAPFU0939F1ZV"}, "" clears it
 
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
     http::StatusCode,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use quotient_agent::{
     ChannelError, ChatReply, Client, FlowError, handle_message, llm_client, resolve_customer,
@@ -18,6 +19,7 @@ use quotient_core::{
     chat::{self, ChatMessage},
     customer::{self, Customer},
 };
+use quotient_core::gstin;
 use serde::Deserialize;
 
 use std::sync::Arc;
@@ -40,6 +42,7 @@ pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
         .route("/api/chat", post(send))
         .route("/api/chat/{customer_id}", get(thread))
         .route("/api/customers", get(customers))
+        .route("/api/customers/{id}/gstin", put(set_gstin))
         .with_state(ChatState { db, llm, limit: Arc::new(RateLimit::from_env()) })
 }
 
@@ -116,6 +119,33 @@ async fn thread(
 
 async fn customers(State(s): State<ChatState>) -> Result<Json<Vec<Customer>>, ApiError> {
     Ok(Json(customer::list_customers(&s.db).await?))
+}
+
+#[derive(Deserialize)]
+struct GstinBody {
+    gstin: String,
+}
+
+async fn set_gstin(
+    State(s): State<ChatState>,
+    Path(id): Path<i64>,
+    body: Result<Json<GstinBody>, JsonRejection>,
+) -> Result<Json<Customer>, ApiError> {
+    let Json(b) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
+    let value = match b.gstin.trim() {
+        "" => None,
+        given => Some(gstin::normalize(given).ok_or_else(|| {
+            ApiError(
+                StatusCode::BAD_REQUEST,
+                format!("`{given}` is not a valid GSTIN"),
+            )
+        })?),
+    };
+    if !customer::set_gstin(&s.db, id, value.as_deref()).await? {
+        return Err(ApiError(StatusCode::NOT_FOUND, format!("customer {id} not found")));
+    }
+    let c = customer::get_customer(&s.db, id).await?;
+    Ok(Json(c.expect("customer was just updated")))
 }
 
 #[cfg(test)]
@@ -203,6 +233,20 @@ mod tests {
             texts,
             [json!("blue pipe chahiye"), json!("Which size do you need?")]
         );
+    }
+
+    #[tokio::test]
+    async fn customer_gstin_set_validate_clear() {
+        let app = router(db("gstin").await, None);
+        let set = |g: &str| json!({ "gstin": g });
+        let (s, c) = call(&app, "PUT", "/api/customers/2/gstin", Some(set(" 29aagcb7383j1z4"))).await;
+        assert_eq!((s, c["gstin"].clone()), (StatusCode::OK, json!("29AAGCB7383J1Z4")));
+        let (s, e) = call(&app, "PUT", "/api/customers/2/gstin", Some(set("29AAGCB7383J1Z5"))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+        let (s, _) = call(&app, "PUT", "/api/customers/999/gstin", Some(set(""))).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (s, c) = call(&app, "PUT", "/api/customers/2/gstin", Some(set(""))).await;
+        assert_eq!((s, c["gstin"].clone()), (StatusCode::OK, Value::Null));
     }
 
     #[tokio::test]
