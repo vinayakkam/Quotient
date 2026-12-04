@@ -84,7 +84,10 @@ impl Client {
                 Ok(resp) => {
                     let status = resp.status().as_u16();
                     let wait = backoff(attempt, retry_after(resp.headers()));
-                    let err = Error::Api { status, body: resp.text().await.unwrap_or_default() };
+                    let err = Error::Api {
+                        status,
+                        body: resp.text().await.unwrap_or_default(),
+                    };
                     if !is_retryable(status) || attempt >= self.max_retries {
                         return Err(err);
                     }
@@ -143,7 +146,9 @@ mod tests {
             post(move |headers: AxumHeaders, Json(body): Json<Value>| {
                 let n = h.fetch_add(1, Ordering::SeqCst) as usize;
                 let status = statuses[n.min(statuses.len() - 1)];
-                let auth = headers.get("authorization").map(|v| v.to_str().unwrap().to_owned());
+                let auth = headers
+                    .get("authorization")
+                    .map(|v| v.to_str().unwrap().to_owned());
                 async move {
                     let code = StatusCode::from_u16(status).unwrap();
                     let echo = json!({ "body": body, "auth": auth });
@@ -158,7 +163,9 @@ mod tests {
     }
 
     fn client(url: &str) -> Client {
-        Client::new("test-key".into(), Duration::from_secs(5)).unwrap().with_base_url(url)
+        Client::new("test-key".into(), Duration::from_secs(5))
+            .unwrap()
+            .with_base_url(url)
     }
 
     #[tokio::test]
