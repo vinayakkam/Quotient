@@ -181,6 +181,31 @@ pub async fn mark_paid(
     Ok(order)
 }
 
+/// After payment: thank the customer in their chat with the tax invoice attached.
+/// The link is the owner path; a customer's link page rewrites it to their own.
+pub async fn send_receipt(pool: &SqlitePool, order_id: i64) -> Result<crate::chat::ChatMessage, DbError> {
+    let (customer_id, enquiry_id, total): (i64, i64, i64) = sqlx::query_as(
+        "SELECT e.customer_id, e.id, q.total_paise
+         FROM orders o JOIN quotes q ON q.id = o.quote_id JOIN enquiries e ON e.id = q.enquiry_id
+         WHERE o.id = ?",
+    )
+    .bind(order_id)
+    .fetch_one(pool)
+    .await?;
+    let text = format!(
+        "Payment of {} received for order #{order_id}. Thank you! Your tax invoice is attached.",
+        crate::activity::rupees(total)
+    );
+    let files = crate::chat::Attachments {
+        pdf_url: Some(format!("/api/orders/{order_id}/invoice.pdf")),
+        ..Default::default()
+    };
+    let msg = crate::chat::add_outbound(pool, customer_id, &text, Some(enquiry_id), &files).await?;
+    let details = json!({ "order_id": order_id, "customer_id": customer_id, "message_id": msg.id });
+    audit::record(pool, Actor::System, "invoice.sent", &details).await?;
+    Ok(msg)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,5 +347,22 @@ mod tests {
         assert!(valid_vpa("shop.name-1@okaxis") && valid_vpa("98200@ybl"));
         assert!(!valid_vpa("shop") && !valid_vpa("a@b") && !valid_vpa("x y@upi") && !valid_vpa("ab@up1"));
         assert_eq!(encode("A b&c=d/é"), "A%20b%26c%3Dd%2F%C3%A9");
+    }
+
+    #[tokio::test]
+    async fn receipt_goes_to_the_customer_with_the_invoice() {
+        let path = std::env::temp_dir().join(format!("quotient-receipt-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let pool = crate::connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        crate::seed(&pool).await.unwrap();
+        let q = crate::quote::create_quote(&pool, 1, &[crate::quote::LineInput { product_id: 1, qty: 20, unit_price_paise: None }])
+            .await
+            .unwrap();
+        let o = crate::order::create_order(&pool, q.id).await.unwrap();
+        mark_paid(&pool, o.id, None).await.unwrap();
+        let m = send_receipt(&pool, o.id).await.unwrap();
+        assert_eq!((m.customer_id, m.direction.as_str()), (1, "out"));
+        assert_eq!(m.pdf_url, Some(format!("/api/orders/{}/invoice.pdf", o.id)));
+        assert!(m.text.contains("Rs 4,248.00") && m.text.contains(&format!("order #{}", o.id)));
     }
 }
