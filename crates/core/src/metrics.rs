@@ -11,6 +11,8 @@ use crate::DbError;
 pub struct Metrics {
     pub time: TimeMetrics,
     pub actions: ActionMetrics,
+    pub recovered: RecoveryMetrics,
+    pub orders: OrderMetrics,
 }
 
 /// From the agent's `enquiry.timing` entries (P1/T13), one per drafted enquiry.
@@ -45,6 +47,8 @@ pub async fn metrics(pool: &SqlitePool, baseline_minutes: i64) -> Result<Metrics
     Ok(Metrics {
         time: time_metrics(pool, baseline_minutes).await?,
         actions: action_metrics(pool).await?,
+        recovered: recovery_metrics(pool).await?,
+        orders: order_metrics(pool).await?,
     })
 }
 
@@ -99,6 +103,116 @@ async fn action_metrics(pool: &SqlitePool) -> Result<ActionMetrics, DbError> {
     .fetch_one(pool)
     .await?;
     Ok(ActionMetrics { automatic, needed_approval: needed, approved, edited, rejected, pending })
+}
+
+/// Error-recovery paths (plan §5) the audit log shows were taken.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RecoveryMetrics {
+    /// Out of stock: `find_substitute` returned at least one product.
+    pub substitutes_offered: i64,
+    /// Ambiguous message: the customer was asked a clarifying question.
+    pub clarifications: i64,
+    /// Unknown customer: a record was created from the message.
+    pub new_customers: i64,
+    /// Same message again: linked to the open enquiry instead of a new one.
+    pub duplicates_linked: i64,
+    /// The agent stopped without a quote and was nudged once.
+    pub agent_nudged: i64,
+    /// LLM or tool failure: the draft was handed to the owner.
+    pub handed_to_owner: i64,
+    /// Owner edited a quote and the agent re-planned it.
+    pub replanned: i64,
+    pub total: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OrderMetrics {
+    pub total: i64,
+    pub open: i64,
+    pub confirmed: i64,
+    pub cancelled: i64,
+    pub paid: i64,
+    /// Sum of quote totals of paid orders, and of open unpaid ones.
+    pub paid_paise: i64,
+    pub unpaid_paise: i64,
+}
+
+async fn recovery_metrics(pool: &SqlitePool) -> Result<RecoveryMetrics, DbError> {
+    let count = |sql: &'static str| async move {
+        sqlx::query_as::<_, (i64,)>(sql).fetch_one(pool).await.map(|(n,)| n)
+    };
+    let substitutes_offered = count(
+        "SELECT COUNT(*) FROM audit_log WHERE action = 'tool.find_substitute'
+           AND json_type(details_json, '$.result') = 'array'
+           AND json_array_length(details_json, '$.result') > 0",
+    )
+    .await?;
+    let clarifications = count(
+        "SELECT COUNT(*) FROM audit_log WHERE action = 'enquiry.timing'
+           AND json_extract(details_json, '$.outcome') = 'clarifying'",
+    )
+    .await?;
+    let new_customers =
+        count("SELECT COUNT(*) FROM audit_log WHERE action = 'customer.created'").await?;
+    let duplicates_linked =
+        count("SELECT COUNT(*) FROM audit_log WHERE action = 'recovery.duplicate_enquiry'").await?;
+    let agent_nudged =
+        count("SELECT COUNT(*) FROM audit_log WHERE action = 'recovery.nudged'").await?;
+    let handed_to_owner =
+        count("SELECT COUNT(*) FROM audit_log WHERE action = 'recovery.handoff'").await?;
+    let replanned = count("SELECT COUNT(*) FROM audit_log WHERE action = 'quote.replanned'").await?;
+    Ok(RecoveryMetrics {
+        substitutes_offered,
+        clarifications,
+        new_customers,
+        duplicates_linked,
+        agent_nudged,
+        handed_to_owner,
+        replanned,
+        total: substitutes_offered
+            + clarifications
+            + new_customers
+            + duplicates_linked
+            + agent_nudged
+            + handed_to_owner
+            + replanned,
+    })
+}
+
+async fn order_metrics(pool: &SqlitePool) -> Result<OrderMetrics, DbError> {
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        total: i64,
+        open: i64,
+        confirmed: i64,
+        cancelled: i64,
+        paid: i64,
+        paid_paise: i64,
+        unpaid_paise: i64,
+    }
+    let r: Row = sqlx::query_as(
+        "SELECT COUNT(*) AS total,
+                COALESCE(SUM(o.status = 'open'), 0) AS open,
+                COALESCE(SUM(o.status = 'confirmed'), 0) AS confirmed,
+                COALESCE(SUM(o.status = 'cancelled'), 0) AS cancelled,
+                COALESCE(SUM(o.payment_status = 'paid'), 0) AS paid,
+                COALESCE(SUM(CASE WHEN o.payment_status = 'paid' THEN q.total_paise END), 0)
+                    AS paid_paise,
+                COALESCE(SUM(CASE WHEN o.payment_status = 'unpaid' AND o.status = 'open'
+                                  THEN q.total_paise END), 0) AS unpaid_paise
+         FROM orders o JOIN quotes q ON q.id = o.quote_id",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(OrderMetrics {
+        total: r.total,
+        open: r.open,
+        confirmed: r.confirmed,
+        cancelled: r.cancelled,
+        paid: r.paid,
+        paid_paise: r.paid_paise,
+        unpaid_paise: r.unpaid_paise,
+    })
 }
 
 #[cfg(test)]
@@ -159,6 +273,44 @@ pub(crate) mod tests {
         let a = metrics(&pool, 12).await.unwrap().actions;
         assert_eq!(a.automatic, 4);
         assert_eq!((a.needed_approval, a.approved, a.edited, a.rejected, a.pending), (3, 0, 1, 1, 1));
+    }
+
+    #[tokio::test]
+    async fn recovery_paths_and_orders() {
+        let pool = db("metrics-recovery").await;
+        let ok = json!({ "result": [{ "id": 24 }] });
+        record(&pool, Actor::Agent, "tool.find_substitute", &ok).await.unwrap();
+        // Empty or failed substitute searches are not a recovery.
+        record(&pool, Actor::Agent, "tool.find_substitute", &json!({ "result": [] })).await.unwrap();
+        record(&pool, Actor::Agent, "tool.find_substitute", &json!({ "error": "x" })).await.unwrap();
+        timing(&pool, 1_000, "clarifying").await;
+        for action in [
+            "customer.created",
+            "recovery.duplicate_enquiry",
+            "recovery.nudged",
+            "recovery.handoff",
+            "quote.replanned",
+        ] {
+            record(&pool, Actor::Agent, action, &json!({})).await.unwrap();
+        }
+        let r = metrics(&pool, 12).await.unwrap().recovered;
+        assert_eq!((r.substitutes_offered, r.clarifications), (1, 1));
+        assert_eq!(
+            (r.new_customers, r.duplicates_linked, r.agent_nudged, r.handed_to_owner, r.replanned),
+            (1, 1, 1, 1, 1)
+        );
+        assert_eq!(r.total, 7);
+
+        // Two orders: one paid (Rs 4248.00), one open (Rs 9.44).
+        let line = |product_id, qty| crate::quote::LineInput { product_id, qty, unit_price_paise: None };
+        let q1 = crate::quote::create_quote(&pool, 1, &[line(1, 20)]).await.unwrap();
+        let q2 = crate::quote::create_quote(&pool, 1, &[line(7, 1)]).await.unwrap();
+        let o1 = crate::order::create_order(&pool, q1.id).await.unwrap();
+        crate::order::create_order(&pool, q2.id).await.unwrap();
+        crate::payment::mark_paid(&pool, o1.id, None).await.unwrap();
+        let o = metrics(&pool, 12).await.unwrap().orders;
+        assert_eq!((o.total, o.open, o.confirmed, o.cancelled, o.paid), (2, 1, 1, 0, 1));
+        assert_eq!((o.paid_paise, o.unpaid_paise), (424_800, 944));
     }
 
     #[test]
