@@ -51,3 +51,14 @@ export function say(target: HTMLElement, text: string, kind: "ok" | "error") {
   target.textContent = text;
   target.className = kind;
 }
+
+/// "2026-12-04 10:24:00" (UTC, from the server) -> "2 min ago".
+export function ago(utc: string, now = Date.now()): string {
+  const t = Date.parse(`${utc.replace(" ", "T")}Z`);
+  if (Number.isNaN(t)) return utc;
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86_400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86_400)} d ago`;
+}
