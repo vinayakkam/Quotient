@@ -1,11 +1,15 @@
-// Customer side of the chat (simulated WhatsApp). Polls the thread so quotes the owner
-// approves show up without a reload. All text is set with textContent, never innerHTML.
+// Customer chat (docs/ui.md): phone-first conversation with the shop. Two modes:
+// - customer link `?c=<token>`: the customer's own chat, full screen, no owner token;
+// - otherwise the owner's simulator, writing as any customer, inside the app shell.
+// Polls the thread so quotes the owner approves show up without a reload.
+// All text is set with textContent, never innerHTML.
 
 import "./theme.css";
 import "./theme";
 import "./shell";
 import { authFetch } from "./auth";
 import { installButton, isInstalled, isIos, useManifest } from "./pwa";
+import { icon } from "./shell";
 
 type Customer = { id: number; name: string; phone: string | null };
 type Message = {
@@ -19,14 +23,20 @@ type Message = {
   created_at: string;
 };
 type Reply = { enquiry_id: number; reply: Message | null; state: string };
+type Me = { customer: { name: string }; shop: { name: string }; messages: Message[] };
 
 const select = document.querySelector<HTMLSelectElement>("#customer")!;
 const phone = document.querySelector<HTMLInputElement>("#phone")!;
 const thread = document.querySelector<HTMLDivElement>("#thread")!;
 const form = document.querySelector<HTMLFormElement>("form.send")!;
-const input = document.querySelector<HTMLInputElement>("#message")!;
+const input = document.querySelector<HTMLTextAreaElement>("#message")!;
 const sendButton = document.querySelector<HTMLButtonElement>("#send")!;
+const mic = document.querySelector<HTMLButtonElement>("#mic")!;
+const lang = document.querySelector<HTMLSelectElement>("#lang")!;
 const stateEl = document.querySelector<HTMLParagraphElement>("#state")!;
+const title = document.querySelector<HTMLHeadingElement>("#title")!;
+const subtitle = document.querySelector<HTMLParagraphElement>("#subtitle")!;
+const avatar = document.querySelector<HTMLSpanElement>("#avatar")!;
 
 const STATES: Record<string, string> = {
   clarifying: "The shop asked a question.",
@@ -37,12 +47,13 @@ const STATES: Record<string, string> = {
 };
 const POLL_MS = 3000;
 let lastRendered = "";
+let waiting = false;
 
-// Customer link (`?c=<token>`): the customer's own chat, no owner token, no customer
-// picker. Without it this page is the owner's simulator for any customer.
 const token = new URLSearchParams(location.search).get("c");
 const base = token ? `/api/c/${encodeURIComponent(token)}` : null;
-type Me = { customer: { name: string }; shop: { name: string }; messages: Message[] };
+
+sendButton.append(icon("send"));
+mic.append(icon("mic"));
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = base ? await fetch(path, init) : await authFetch(path, init);
@@ -71,45 +82,95 @@ function link(href: string, label: string) {
   return a;
 }
 
-function render(messages: Message[]) {
-  const key = messages.map((m) => m.id).join(",");
-  if (key === lastRendered) return;
-  lastRendered = key;
-  thread.replaceChildren(
-    ...messages.map((m) => {
-      const bubble = el("div", `msg ${m.direction}`, m.text);
-      if (m.pdf_url || m.upi_url || m.qr_url) {
-        const files = el("div", "files");
-        if (m.pdf_url) files.append(link(m.pdf_url, "Quotation PDF"));
-        if (m.upi_url) files.append(link(m.upi_url, "Pay with UPI"));
-        if (m.qr_url) {
-          const img = el("img");
-          img.src = m.qr_url;
-          img.alt = "UPI payment QR code";
-          files.append(img);
-        }
-        bubble.append(files);
-      }
-      bubble.append(el("div", "meta", m.created_at));
-      return bubble;
-    }),
-  );
-  thread.scrollTop = thread.scrollHeight;
+/// Server times are UTC "YYYY-MM-DD HH:MM:SS"; show them in the phone's own time zone.
+function when(created: string): Date {
+  return new Date(`${created.replace(" ", "T")}Z`);
 }
 
-async function refresh() {
-  if (base) {
-    try {
-      render((await api<Me>(base)).messages);
-    } catch (err) {
-      status(`Cannot load chat: ${(err as Error).message}`, true);
+const TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const DAY = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short" });
+
+function dayLabel(d: Date): string {
+  if (Number.isNaN(d.getTime())) return "";
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return DAY.format(d);
+}
+
+function bubble(m: Message) {
+  const b = el("div", `msg ${m.direction}`, m.text);
+  if (m.pdf_url || m.upi_url || m.qr_url) {
+    const files = el("div", "files");
+    if (m.pdf_url) files.append(link(m.pdf_url, "Quotation PDF"));
+    if (m.upi_url) files.append(link(m.upi_url, "Pay with UPI"));
+    if (m.qr_url) {
+      const img = el("img");
+      img.src = m.qr_url;
+      img.alt = "UPI payment QR code";
+      files.append(img);
     }
-    return;
+    b.append(files);
   }
+  const d = when(m.created_at);
+  const valid = !Number.isNaN(d.getTime());
+  const time = el("time", "time", valid ? TIME.format(d) : m.created_at);
+  if (valid) time.dateTime = d.toISOString();
+  b.append(time);
+  return b;
+}
+
+function typing() {
+  const t = el("div", "typing");
+  t.setAttribute("role", "img");
+  t.setAttribute("aria-label", "The shop is typing");
+  t.append(el("span"), el("span"), el("span"));
+  return t;
+}
+
+let lastMessages: Message[] = [];
+
+function render(messages: Message[], force = false) {
+  const key = `${messages.map((m) => m.id).join(",")}|${waiting}`;
+  if (key === lastRendered && !force) return;
+  lastRendered = key;
+  const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120;
+  const nodes: HTMLElement[] = [];
+  let lastDay = "";
+  for (const m of messages) {
+    const day = dayLabel(when(m.created_at));
+    if (day && day !== lastDay) nodes.push(el("div", "day", day));
+    lastDay = day;
+    nodes.push(bubble(m));
+  }
+  if (waiting) nodes.push(typing());
+  if (!nodes.length) {
+    nodes.push(
+      el(
+        "p",
+        "empty",
+        base ? "Send what you need, for example: 20 PVC pipe half inch and 30 elbows. You can also speak." : "No messages yet.",
+      ),
+    );
+  }
+  thread.replaceChildren(...nodes);
+  if (nearBottom || force) thread.scrollTop = thread.scrollHeight;
+}
+
+async function load(): Promise<Message[] | null> {
+  if (base) return (await api<Me>(base)).messages;
   const id = Number(select.value);
-  if (!id) return;
+  return id ? api<Message[]>(`/api/chat/${id}`) : null;
+}
+
+async function refresh(force = false) {
   try {
-    render(await api<Message[]>(`/api/chat/${id}`));
+    const messages = await load();
+    if (!messages) return;
+    lastMessages = messages;
+    render(messages, force);
   } catch (err) {
     status(`Cannot load chat: ${(err as Error).message}`, true);
   }
@@ -127,29 +188,61 @@ async function loadCustomers(selectId?: number) {
   if (selectId) select.value = String(selectId);
 }
 
+function grow() {
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 140)}px`;
+}
+input.addEventListener("input", grow);
+// Enter sends; Shift+Enter starts a new line.
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    form.requestSubmit();
+  }
+});
+
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const message = input.value.trim();
-  if (!message) return;
+  if (!message || waiting) return;
   const byPhone = base ? "" : phone.value.trim();
   const body = base ? { message } : byPhone ? { phone: byPhone, message } : { customer_id: Number(select.value), message };
   sendButton.disabled = true;
-  status("Sending...");
+  waiting = true;
+  input.value = "";
+  grow();
+  // Show the message and the typing dots at once; the model takes a few seconds.
+  const pending: Message = {
+    id: -1,
+    customer_id: 0,
+    direction: "in",
+    text: message,
+    pdf_url: null,
+    upi_url: null,
+    qr_url: null,
+    created_at: new Date().toISOString().slice(0, 19).replace("T", " "),
+  };
+  render([...lastMessages, pending], true);
+  status("");
   try {
     const r = await api<Reply>(base ? `${base}/messages` : "/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    input.value = "";
     if (byPhone && r.reply) {
       // A new phone number may have created a customer: show and select it.
       phone.value = "";
       await loadCustomers(r.reply.customer_id);
     }
+    waiting = false;
     status(STATES[r.state] ?? "");
-    await refresh();
+    await refresh(true);
   } catch (err) {
+    waiting = false;
+    input.value = message;
+    grow();
+    render(lastMessages, true);
     status(`Not sent: ${(err as Error).message}`, true);
   } finally {
     sendButton.disabled = false;
@@ -160,26 +253,30 @@ form.addEventListener("submit", async (e) => {
 select.addEventListener("change", () => {
   lastRendered = "";
   status("");
-  refresh();
+  subtitle.textContent = `Writing as ${select.selectedOptions[0]?.textContent ?? "a customer"}.`;
+  refresh(true);
 });
 
 async function startCustomer() {
+  document.body.classList.add("customer-view");
   document.querySelector<HTMLElement>(".who")!.hidden = true;
+  title.textContent = "Loading chat...";
+  subtitle.textContent = "";
   // This customer's own installable app: it opens straight into this chat.
   useManifest(`${base}/manifest.webmanifest`);
+  const me = await api<Me>(base!);
+  title.textContent = me.shop.name;
+  avatar.textContent = me.shop.name.trim().charAt(0).toUpperCase() || "Q";
+  subtitle.textContent = `Hello ${me.customer.name}. Quotes and payment links arrive here.`;
+  document.title = `${me.shop.name} chat`;
   if (!isInstalled()) {
     const install = el("div", "install-row");
     install.append(installButton("Add this chat to your home screen"));
-    if (isIos()) {
-      install.append(el("p", "meta", "On iPhone: tap Share, then Add to Home Screen, to open this chat like an app."));
-    }
-    document.querySelector("h1")!.after(install);
+    if (isIos()) install.append(el("p", "meta", "On iPhone: tap Share, then Add to Home Screen."));
+    document.querySelector(".chat-head")!.after(install);
   }
-  const me = await api<Me>(base!);
-  document.querySelector("h1")!.textContent = me.shop.name;
-  document.title = `${me.shop.name} chat`;
-  status(`Hello ${me.customer.name}. Send what you need; the shop replies here.`);
-  render(me.messages);
+  lastMessages = me.messages;
+  render(me.messages, true);
 }
 
 // Owner: make a chat link for the selected customer to send them (WhatsApp, SMS).
@@ -202,16 +299,24 @@ document.querySelector("#share")!.addEventListener("click", async () => {
 });
 
 if (base) {
-  startCustomer().catch(() => status("This chat link does not work. Ask the shop for a new one.", true));
+  startCustomer().catch(() => {
+    document.body.classList.add("customer-view");
+    title.textContent = "Chat link not working";
+    subtitle.textContent = "";
+    status("This chat link does not work. Ask the shop for a new one.", true);
+    form.hidden = true;
+  });
 } else {
   loadCustomers()
-    .then(refresh)
+    .then(() => select.dispatchEvent(new Event("change")))
     .catch((err) => status(`Cannot load customers: ${(err as Error).message}`, true));
 }
-setInterval(refresh, POLL_MS);
+setInterval(() => {
+  if (!waiting) refresh();
+}, POLL_MS);
 
-// Voice input with the browser's speech recognition (Chrome and Edge). The transcript is
-// put in the message box for the customer to check before sending; nothing is sent by voice.
+// Voice input with the browser's speech recognition (Chrome, Edge, Android). The
+// transcript goes into the message box to check before sending; nothing is sent by voice.
 type Recognition = {
   lang: string;
   interimResults: boolean;
@@ -223,20 +328,18 @@ type Recognition = {
 };
 type RecognitionCtor = new () => Recognition;
 
-const mic = document.querySelector<HTMLButtonElement>("#mic")!;
-const lang = document.querySelector<HTMLSelectElement>("#lang")!;
 const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
 const SpeechRecognitionCtor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
 
 if (!SpeechRecognitionCtor) {
-  mic.disabled = true;
-  lang.disabled = true;
-  mic.title = "Voice input needs Chrome or Edge";
+  mic.hidden = true;
+  lang.hidden = true;
 } else {
   let active: Recognition | null = null;
   const setListening = (on: boolean) => {
     mic.setAttribute("aria-pressed", String(on));
-    mic.textContent = on ? "Stop" : "Speak";
+    mic.setAttribute("aria-label", on ? "Stop listening" : "Speak");
+    mic.replaceChildren(icon(on ? "stop" : "mic"));
   };
   mic.addEventListener("click", () => {
     if (active) {
@@ -250,16 +353,18 @@ if (!SpeechRecognitionCtor) {
     rec.onresult = (e) => {
       const heard = Array.from(e.results, (r) => r[0].transcript).join(" ").trim();
       input.value = before ? `${before} ${heard}` : heard;
+      grow();
     };
     rec.onerror = (e) => status(`Voice input failed: ${e.error}`, true);
     rec.onend = () => {
       active = null;
       setListening(false);
+      status("");
       input.focus();
     };
     active = rec;
     setListening(true);
-    status("Listening...");
+    status("Listening... speak now.");
     rec.start();
   });
 }

@@ -63,6 +63,8 @@
 /* ---- Base ---- */
 
 * { box-sizing: border-box; }
+/* `hidden` always wins over a component's display rule. */
+[hidden] { display: none !important; }
 
 body {
   font-family: var(--font);
