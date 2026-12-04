@@ -11,6 +11,7 @@
 //! POST /api/c/{token}/messages      {"message": "..."} -> ChatReply
 //! GET  /api/c/{token}/quotes/{id}/pdf                  own quotes only
 //! GET  /api/c/{token}/orders/{id}/payment-qr.svg       own orders only
+//! GET  /api/c/{token}/manifest.webmanifest             installable app for this chat
 
 use std::sync::Arc;
 
@@ -48,6 +49,7 @@ pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
         .route("/api/c/{token}/messages", post(send))
         .route("/api/c/{token}/quotes/{id}/pdf", get(quote_pdf))
         .route("/api/c/{token}/orders/{id}/payment-qr.svg", get(payment_qr))
+        .route("/api/c/{token}/manifest.webmanifest", get(manifest))
         .with_state(LinkState {
             db,
             llm,
@@ -175,6 +177,36 @@ async fn payment_qr(
     Ok(([(header::CONTENT_TYPE, "image/svg+xml")], link.qr_svg).into_response())
 }
 
+/// Web app manifest for the customer's chat: installing it opens this customer's chat
+/// directly, on Android and iPhone alike (no shared storage needed).
+async fn manifest(State(s): State<LinkState>, Path(token): Path<String>) -> Result<Response, ApiError> {
+    customer_for(&s.db, &token).await?;
+    let shop = settings::shop(&s.db).await?;
+    let start = format!("/chat.html?c={token}");
+    let short: String = shop.name.chars().take(12).collect();
+    let body = json!({
+        "id": start,
+        "name": format!("{} chat", shop.name),
+        "short_name": short,
+        "description": format!("Order from {} and get quotes on your phone.", shop.name),
+        "start_url": start,
+        "scope": "/chat.html",
+        "display": "standalone",
+        "background_color": "#ffffff",
+        "theme_color": "#0a0a0a",
+        "icons": [
+            { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+            { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+            { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+        ]
+    });
+    Ok((
+        [(header::CONTENT_TYPE, "application/manifest+json")],
+        body.to_string(),
+    )
+        .into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +275,10 @@ mod tests {
 
         let (s, _) = call(&app, "GET", &format!("/api/c/{}", "0".repeat(48)), None).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
+
+        let (s, b) = call(&app, "GET", &format!("/api/c/{token}/manifest.webmanifest"), None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(json_of(&b)["start_url"], format!("/chat.html?c={token}"));
 
         let (s, _) = call(&app, "DELETE", "/api/customers/1/link", None).await;
         assert_eq!(s, StatusCode::NO_CONTENT);

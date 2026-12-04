@@ -5,6 +5,7 @@ import "./theme.css";
 import "./theme";
 import "./shell";
 import { authFetch } from "./auth";
+import { installButton, isInstalled, isIos, useManifest } from "./pwa";
 
 type Customer = { id: number; name: string; phone: string | null };
 type Message = {
@@ -164,6 +165,16 @@ select.addEventListener("change", () => {
 
 async function startCustomer() {
   document.querySelector<HTMLElement>(".who")!.hidden = true;
+  // This customer's own installable app: it opens straight into this chat.
+  useManifest(`${base}/manifest.webmanifest`);
+  if (!isInstalled()) {
+    const install = el("div", "install-row");
+    install.append(installButton("Add this chat to your home screen"));
+    if (isIos()) {
+      install.append(el("p", "meta", "On iPhone: tap Share, then Add to Home Screen, to open this chat like an app."));
+    }
+    document.querySelector("h1")!.after(install);
+  }
   const me = await api<Me>(base!);
   document.querySelector("h1")!.textContent = me.shop.name;
   document.title = `${me.shop.name} chat`;
