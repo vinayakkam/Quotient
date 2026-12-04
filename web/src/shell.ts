@@ -41,7 +41,7 @@ const GROUPS: { title: string; links: Link[] }[] = [
       { label: "Dashboard", href: "/dashboard.html", icon: "home" },
       { label: "Approvals", href: "/approvals.html", icon: "approvals" },
       { label: "Enquiries", href: "/enquiries.html", icon: "inbox" },
-      { label: "Orders", href: "/owner.html#orders-h", icon: "orders" },
+      { label: "Orders", href: "/orders.html", icon: "orders" },
       { label: "Chat", href: "/chat.html", icon: "chat" },
       { label: "Catalog", href: "/catalog.html", icon: "inventory" },
     ],

@@ -81,6 +81,11 @@ struct Due {
 /// it if the order no longer needs one. Each follow-up is handled in its own IMMEDIATE
 /// transaction that re-checks `scheduled`, so two scheduler ticks cannot draft it twice.
 pub async fn draft_due(pool: &SqlitePool) -> Result<Vec<Drafted>, DbError> {
+    draft(pool, None).await
+}
+
+/// Draft the due follow-ups, or only follow-up `only` whatever its due time.
+async fn draft(pool: &SqlitePool, only: Option<i64>) -> Result<Vec<Drafted>, DbError> {
     let due: Vec<Due> = sqlx::query_as(
         "SELECT f.id, f.order_id, o.status AS order_status, o.payment_status,
                 q.id AS quote_id, q.enquiry_id, q.total_paise,
@@ -90,9 +95,11 @@ pub async fn draft_due(pool: &SqlitePool) -> Result<Vec<Drafted>, DbError> {
          JOIN quotes q ON q.id = o.quote_id
          JOIN enquiries e ON e.id = q.enquiry_id
          JOIN customers c ON c.id = e.customer_id
-         WHERE f.status = 'scheduled' AND f.due_at <= datetime('now')
+         WHERE f.status = 'scheduled'
+           AND ((?1 IS NULL AND f.due_at <= datetime('now')) OR f.id = ?1)
          ORDER BY f.due_at, f.id",
     )
+    .bind(only)
     .fetch_all(pool)
     .await?;
 
@@ -225,6 +232,66 @@ pub async fn send_reminder(
     });
     audit::record(pool, Actor::System, "followup.sent", &details).await?;
     Ok(msg)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RemindError {
+    #[error("order {0} not found")]
+    OrderNotFound(i64),
+    #[error("order {0} is already paid")]
+    AlreadyPaid(i64),
+    #[error("order {0} is cancelled")]
+    Cancelled(i64),
+    #[error(transparent)]
+    Approval(#[from] approval::ApprovalError),
+    #[error(transparent)]
+    Reminder(#[from] ReminderError),
+    #[error(transparent)]
+    Db(#[from] DbError),
+}
+
+/// The owner presses "Send reminder" on an unpaid order: the press is the approval. Reuses
+/// a reminder already waiting for approval for this order, or drafts one now, then records
+/// the owner's approval and sends it (with the UPI link when a payee is set), so the
+/// audit trail and the send-once guarantees are the same as for a scheduled reminder.
+pub async fn remind_now(
+    pool: &SqlitePool,
+    order_id: i64,
+    payee: Option<&Payee>,
+) -> Result<ChatMessage, RemindError> {
+    let (status, payment): (String, String) =
+        sqlx::query_as("SELECT status, payment_status FROM orders WHERE id = ?")
+            .bind(order_id)
+            .fetch_optional(pool)
+            .await?
+            .ok_or(RemindError::OrderNotFound(order_id))?;
+    if payment == "paid" {
+        return Err(RemindError::AlreadyPaid(order_id));
+    }
+    if status == "cancelled" {
+        return Err(RemindError::Cancelled(order_id));
+    }
+    let waiting: Option<(i64,)> = sqlx::query_as(
+        "SELECT id FROM approvals WHERE action_type = 'reminder' AND status = 'pending'
+           AND json_extract(payload_json, '$.order_id') = ? ORDER BY id LIMIT 1",
+    )
+    .bind(order_id)
+    .fetch_optional(pool)
+    .await?;
+    let approval_id = match waiting {
+        Some((id,)) => id,
+        None => {
+            let f = schedule_followup(pool, order_id, 0).await?;
+            match draft(pool, Some(f.id)).await?.as_slice() {
+                [Drafted::Reminder { approval_id, .. }] => *approval_id,
+                // Paid or cancelled between the check and the draft.
+                _ => return Err(RemindError::AlreadyPaid(order_id)),
+            }
+        }
+    };
+    let note = Some("Sent from the Orders page".to_owned());
+    approval::decide(pool, approval_id, approval::Decision::Approve { note }).await?;
+    Ok(send_reminder(pool, approval_id, payee).await?)
 }
 
 pub async fn list_for_order(pool: &SqlitePool, order_id: i64) -> Result<Vec<Followup>, DbError> {
@@ -367,5 +434,31 @@ pub(crate) mod tests {
         assert!(approval::list_pending(&pool).await.unwrap().is_empty());
         let log = audit::list(&pool, 5).await.unwrap();
         assert_eq!((log[0].actor.as_str(), log[0].action.as_str()), ("system", "followup.cancelled"));
+    }
+
+    #[tokio::test]
+    async fn remind_now_sends_once_per_press_and_reuses_a_waiting_draft() {
+        let (pool, order) = with_order("fu-now").await;
+        let payee = Payee { vpa: "shop@okaxis".into(), name: "Shop".into() };
+        // No follow-up yet: drafts, approves and sends in one press.
+        let msg = remind_now(&pool, order, Some(&payee)).await.unwrap();
+        assert!(msg.text.starts_with("Hi Ramesh Patil,") && msg.upi_url.is_some());
+        let f = list_for_order(&pool, order).await.unwrap();
+        assert_eq!(f.iter().map(|f| f.status.as_str()).collect::<Vec<_>>(), ["sent"]);
+        let log: Vec<String> = audit::list(&pool, 10).await.unwrap().into_iter().map(|e| e.action).collect();
+        assert!(log.contains(&"approval.approved".to_owned()) && log.contains(&"followup.sent".to_owned()));
+
+        // A scheduled reminder already waiting for approval is used, not a second one.
+        schedule_followup(&pool, order, 0).await.unwrap();
+        draft_due(&pool).await.unwrap();
+        assert_eq!(approval::list_pending(&pool).await.unwrap().len(), 1);
+        remind_now(&pool, order, None).await.unwrap();
+        assert!(approval::list_pending(&pool).await.unwrap().is_empty());
+        assert_eq!(list_for_order(&pool, order).await.unwrap().len(), 2, "no extra follow-up");
+
+        // Paid or unknown orders are refused.
+        crate::payment::mark_paid(&pool, order, None).await.unwrap();
+        assert!(matches!(remind_now(&pool, order, None).await, Err(RemindError::AlreadyPaid(_))));
+        assert!(matches!(remind_now(&pool, 999, None).await, Err(RemindError::OrderNotFound(999))));
     }
 }
