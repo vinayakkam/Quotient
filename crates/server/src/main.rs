@@ -16,6 +16,7 @@ use quotient_core::{
 };
 use serde_json::json;
 
+mod access;
 mod chat;
 #[cfg(test)]
 mod e2e;
@@ -30,7 +31,9 @@ async fn main() {
     tracing_subscriber::fmt::init();
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
-    let addr = format!("0.0.0.0:{port}");
+    // Only this machine by default; HOST=0.0.0.0 opens it to the network (set OWNER_TOKEN first).
+    let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    let addr = format!("{host}:{port}");
 
     let db_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://quotient.db".into());
     let db = quotient_core::connect(&db_url)
@@ -52,7 +55,11 @@ async fn main() {
         tracing::warn!("payment links disabled until a shop UPI id is set (settings panel or SHOP_UPI_ID)");
     }
     tokio::spawn(scheduler::run(db.clone(), scheduler::Config::from_env()));
-    let app = router(db, None);
+    let guard = access::Guard::from_env();
+    if guard.owner_token.is_none() && !host.starts_with("127.") && host != "localhost" && host != "::1" {
+        tracing::warn!("HOST={host} without OWNER_TOKEN: other devices will get 401 for every API call");
+    }
+    let app = router(db, None, guard);
     // Peer addresses let /api/settings refuse requests from other machines.
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .await
@@ -61,13 +68,18 @@ async fn main() {
 
 /// Every API route. `llm` is a fixed model client for tests; `None` reads the Groq key
 /// from settings on each request. The shop's UPI id is likewise read from settings.
-fn router(db: SqlitePool, llm: Option<quotient_agent::Client>) -> Router {
+/// Every route answers only callers on this machine or holding the owner token
+/// (`access::require_owner`), except the health check and the Twilio webhook.
+fn router(db: SqlitePool, llm: Option<quotient_agent::Client>, guard: access::Guard) -> Router {
     app(db.clone())
         .merge(payment_router(db.clone(), None))
         .merge(settings_api::router(db.clone()))
         .merge(enquiries::router(db.clone(), llm.clone()))
         .merge(whatsapp::router(db.clone(), llm.clone()))
-        .merge(chat::router(db, llm))
+        .merge(chat::router(db.clone(), llm))
+        .layer(axum::middleware::from_fn_with_state(guard, access::require_owner))
+        // Outermost, so a rebinding page is refused before anything else runs.
+        .layer(axum::middleware::from_fn_with_state(access::Hosts::from_env(db), access::check_host))
 }
 
 fn app(db: SqlitePool) -> Router {

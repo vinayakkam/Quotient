@@ -2,6 +2,7 @@
 // approves show up without a reload. All text is set with textContent, never innerHTML.
 
 import "./theme.css";
+import { authFetch } from "./auth";
 
 type Customer = { id: number; name: string; phone: string | null };
 type Message = {
@@ -35,7 +36,7 @@ const POLL_MS = 3000;
 let lastRendered = "";
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init);
+  const res = await authFetch(path, init);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
   return data as T;

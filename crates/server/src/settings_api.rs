@@ -4,8 +4,8 @@
 //! PUT /api/settings  any of the keys in `settings::KEYS`
 //!                    a string saves it, "" clears it (the .env value applies again)
 //!
-//! Only requests from this machine are served: anyone else on the network could
-//! otherwise swap the UPI id and redirect customer payments.
+//! Only requests made directly on this machine are served (not through a tunnel or
+//! proxy): anyone else could otherwise swap the UPI id and redirect customer payments.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 use axum::{
     Json, Router,
     extract::{ConnectInfo, State, rejection::JsonRejection},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     routing::get,
 };
 use quotient_core::{
@@ -25,6 +25,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::ApiError;
+use crate::access::is_direct_local;
 
 pub fn router(db: SqlitePool) -> Router {
     Router::new()
@@ -40,8 +41,8 @@ struct Field {
     source: Option<&'static str>,
 }
 
-fn local_only(peer: SocketAddr) -> Result<(), ApiError> {
-    if peer.ip().is_loopback() {
+fn local_only(peer: SocketAddr, headers: &HeaderMap) -> Result<(), ApiError> {
+    if is_direct_local(Some(peer), headers) {
         Ok(())
     } else {
         Err(ApiError(
@@ -93,17 +94,19 @@ async fn current(db: &SqlitePool) -> Result<BTreeMap<&'static str, Field>, ApiEr
 async fn read(
     State(db): State<SqlitePool>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
 ) -> Result<Json<BTreeMap<&'static str, Field>>, ApiError> {
-    local_only(peer)?;
+    local_only(peer, &headers)?;
     Ok(Json(current(&db).await?))
 }
 
 async fn write(
     State(db): State<SqlitePool>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     body: Result<Json<BTreeMap<String, Value>>, JsonRejection>,
 ) -> Result<Json<BTreeMap<&'static str, Field>>, ApiError> {
-    local_only(peer)?;
+    local_only(peer, &headers)?;
     let Json(body) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
 
     // Validate everything before saving anything.
@@ -236,6 +239,21 @@ mod tests {
         assert_eq!(s, StatusCode::FORBIDDEN);
         let (s, _) = call(&app, "PUT", Some(json!({ "shop_upi_id": "thief@okaxis" }))).await;
         assert_eq!(s, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn tunnelled_requests_are_refused_even_from_loopback() {
+        // ngrok forwards internet traffic from 127.0.0.1 with X-Forwarded-For set.
+        let local: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let app = router(db("tunnel").await).layer(MockConnectInfo(local));
+        let req = Request::builder()
+            .method("PUT")
+            .uri("/api/settings")
+            .header("content-type", "application/json")
+            .header("x-forwarded-for", "203.0.113.9")
+            .body(Body::from(json!({ "shop_upi_id": "thief@okaxis" }).to_string()))
+            .unwrap();
+        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

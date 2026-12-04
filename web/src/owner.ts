@@ -2,6 +2,7 @@
 // All text is set with textContent, never innerHTML.
 
 import "./theme.css";
+import { authFetch } from "./auth";
 
 type Approval = {
   id: number;
@@ -24,7 +25,7 @@ const LABELS: Record<string, string> = {
 };
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const res = await authFetch(path, {
     ...init,
     headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
   });
