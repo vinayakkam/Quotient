@@ -92,6 +92,73 @@ pub async fn require_owner(State(guard): State<Guard>, mut req: Request, next: N
     (StatusCode::UNAUTHORIZED, Json(json!({ "error": error }))).into_response()
 }
 
+/// Hosts allowed in the `Host` header, against DNS rebinding: a web page the owner visits
+/// could otherwise point its own domain at 127.0.0.1 and call this API as "local".
+#[derive(Clone)]
+pub struct Hosts {
+    pub db: quotient_core::SqlitePool,
+    /// `ALLOWED_HOSTS`: extra host names, comma separated (e.g. a LAN address).
+    pub extra: Vec<String>,
+}
+
+impl Hosts {
+    pub fn from_env(db: quotient_core::SqlitePool) -> Self {
+        let extra = std::env::var("ALLOWED_HOSTS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|h| h.trim().to_ascii_lowercase())
+            .filter(|h| !h.is_empty())
+            .collect();
+        Self { db, extra }
+    }
+}
+
+/// `example.com:3000` -> `example.com`, `[::1]:3000` -> `::1`, lowercased.
+fn host_name(host: &str) -> String {
+    let host = host.trim().to_ascii_lowercase();
+    if let Some(rest) = host.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or_default().to_owned();
+    }
+    host.rsplit_once(':').map_or(host.clone(), |(h, port)| {
+        if port.chars().all(|c| c.is_ascii_digit()) { h.to_owned() } else { host.clone() }
+    })
+}
+
+/// Host part of a URL such as `https://abc.ngrok.app/` -> `abc.ngrok.app`.
+fn url_host(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
+    Some(host_name(authority)).filter(|h| !h.is_empty())
+}
+
+/// Middleware for every route: refuse a `Host` that is not this machine, the configured
+/// public URL (Twilio's tunnel) or an `ALLOWED_HOSTS` entry. A request without `Host`
+/// is not from a browser, so DNS rebinding does not apply to it.
+pub async fn check_host(State(hosts): State<Hosts>, req: Request, next: Next) -> Response {
+    let Some(given) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return next.run(req).await;
+    };
+    let name = host_name(given);
+    let allowed = matches!(name.as_str(), "localhost" | "127.0.0.1" | "::1")
+        || hosts.extra.contains(&name)
+        || matches!(
+            quotient_core::settings::lookup(
+                &hosts.db,
+                quotient_core::settings::PUBLIC_BASE_URL,
+                "PUBLIC_BASE_URL"
+            )
+            .await,
+            Ok(Some((url, _))) if url_host(&url).as_deref() == Some(name.as_str())
+        );
+    if allowed {
+        return next.run(req).await;
+    }
+    tracing::warn!("refused request for unexpected Host {given:?}");
+    let error = format!("host {given:?} is not allowed; add it to ALLOWED_HOSTS");
+    (StatusCode::MISDIRECTED_REQUEST, Json(json!({ "error": error }))).into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +231,44 @@ mod tests {
         // Health and the Twilio webhook stay reachable.
         assert_eq!(status(&lan, "GET", "/api/health", &[]).await, StatusCode::OK);
         assert_eq!(status(&tunnel, "POST", "/api/whatsapp/webhook", &fwd).await, StatusCode::OK);
+    }
+
+    #[test]
+    fn host_parsing() {
+        assert_eq!(host_name("LocalHost:5173"), "localhost");
+        assert_eq!(host_name("[::1]:3000"), "::1");
+        assert_eq!(host_name("abc.ngrok.app"), "abc.ngrok.app");
+        assert_eq!(url_host("https://ABC.ngrok.app/").as_deref(), Some("abc.ngrok.app"));
+        assert_eq!(url_host("https://u:p@shop.example:8443/x?y").as_deref(), Some("shop.example"));
+        assert_eq!(url_host(""), None);
+    }
+
+    #[tokio::test]
+    async fn host_check_blocks_rebinding_but_allows_local_tunnel_and_extra() {
+        let path = std::env::temp_dir().join(format!("quotient-hosts-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = quotient_core::connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        quotient_core::settings::set_setting(
+            &db,
+            quotient_core::settings::PUBLIC_BASE_URL,
+            Some("https://abc.ngrok.app"),
+        )
+        .await
+        .unwrap();
+        let hosts = Hosts { db, extra: vec!["192.168.1.5".into()] };
+        let app = Router::new()
+            .route("/api/health", get(|| async { "ok" }))
+            .layer(from_fn_with_state(hosts, check_host));
+        let host = |h: &'static str| [("host", h)];
+
+        for ok in ["localhost:5173", "127.0.0.1:3000", "[::1]:3000", "abc.ngrok.app", "192.168.1.5:3000"] {
+            assert_eq!(status(&app, "GET", "/api/health", &host(ok)).await, StatusCode::OK, "{ok}");
+        }
+        // A rebinding page sends its own domain, even though it resolves to 127.0.0.1.
+        for bad in ["evil.example", "evil.example:3000", "localhost.evil.example", "192.168.1.6:3000"] {
+            assert_eq!(status(&app, "GET", "/api/health", &host(bad)).await, StatusCode::MISDIRECTED_REQUEST, "{bad}");
+        }
+        assert_eq!(status(&app, "GET", "/api/health", &[]).await, StatusCode::OK, "no Host header");
     }
 
     #[test]
