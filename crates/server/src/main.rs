@@ -9,6 +9,7 @@ use quotient_core::{
     SqlitePool,
     approval::{self, Approval, ApprovalError, Decision},
     audit::{self, AuditEntry},
+    metrics::{self, Metrics},
     payment::{self, Payee, PaymentError, PaymentLink},
     pdf, settings,
     order::{Order, OrderError},
@@ -68,6 +69,7 @@ fn app(db: SqlitePool) -> Router {
         .route("/api/audit", get(audit_log))
         .route("/api/quotes/{id}/pdf", get(quote_pdf))
         .route("/api/orders/{id}/paid", post(mark_paid))
+        .route("/api/metrics", get(get_metrics))
         .with_state(db)
 }
 
@@ -202,6 +204,16 @@ async fn mark_paid(
 ) -> Result<Json<Order>, ApiError> {
     let Json(body) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
     Ok(Json(payment::mark_paid(&db, id, body.reference.as_deref()).await?))
+}
+
+/// Demo metrics. Manual minutes per enquiry from `METRICS_BASELINE_MINUTES` (default 12).
+async fn get_metrics(State(db): State<SqlitePool>) -> Result<Json<Metrics>, ApiError> {
+    let baseline = std::env::var("METRICS_BASELINE_MINUTES")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|m| *m > 0)
+        .unwrap_or(12);
+    Ok(Json(metrics::metrics(&db, baseline).await?))
 }
 
 /// The quote as `application/pdf`. Shop name from `SHOP_NAME`.
@@ -360,6 +372,12 @@ mod tests {
         let (s, body) = call(&app, "POST", &paid, Some(json!({"reference": 5}))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
         assert!(body["error"].is_string());
+
+        // Metrics reflect this run: one paid order, approvals decided.
+        let (s, m) = call(&app, "GET", "/api/metrics", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!((m["orders"]["paid"].clone(), m["time"]["baseline_minutes"].clone()), (json!(1), json!(12)));
+        assert!(m["actions"]["needed_approval"].as_i64().unwrap() >= 3);
 
         let unset = payment_router(db.clone(), None);
         let (s, body) = call(&unset, "GET", &format!("/api/orders/{order_id}/payment-link"), None).await;
