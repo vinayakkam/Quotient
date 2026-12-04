@@ -24,6 +24,8 @@ cd web && pnpm install && pnpm dev   # web on http://localhost:5173, proxies /ap
 
 Check: `curl localhost:3000/api/health` returns `ok`.
 
+The server also runs the payment follow-up scheduler: an unpaid order gets a reminder drafted into the approval queue `FOLLOWUP_DELAY_MINUTES` after it was created (default 2, for the demo). Set `SHOP_UPI_ID` to enable payment links.
+
 Try the agent from the command line (needs `GROQ_API_KEY`; uses the demo data):
 
 ```sh
