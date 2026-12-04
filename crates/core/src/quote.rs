@@ -61,9 +61,10 @@ pub enum QuoteError {
     Db(#[from] DbError),
 }
 
-/// GST on `amount` at `bps` basis points, rounded half up to the paisa.
+/// GST on `amount` at `bps` basis points, rounded half up to the paisa. The product is
+/// taken in i128 so only a tax that itself does not fit in i64 is rejected.
 fn gst(amount: i64, bps: i64) -> Option<i64> {
-    Some(amount.checked_mul(bps)?.checked_add(5_000)? / 10_000)
+    i64::try_from((i128::from(amount) * i128::from(bps) + 5_000) / 10_000).ok()
 }
 
 /// Price each line from the catalog (or its override), compute per-line GST and totals,
@@ -168,7 +169,9 @@ mod tests {
         assert_eq!(gst(18000, 1800), Some(3240));
         assert_eq!(gst(1, 5000), Some(1)); // 0.5 paise -> 1
         assert_eq!(gst(1, 4999), Some(0));
-        assert_eq!(gst(i64::MAX, 1800), None);
+        // amount * bps overflows i64, but the tax fits.
+        assert_eq!(gst(i64::MAX, 1800), Some(1_660_206_966_633_859_645));
+        assert_eq!(gst(i64::MAX, 20_000), None);
     }
 
     #[tokio::test]
