@@ -86,10 +86,14 @@ impl Guard {
         ) else {
             return false;
         };
-        // Constant-time compare, so the token cannot be guessed byte by byte.
-        given.len() == expected.len()
-            && given.bytes().zip(expected.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+        same_secret(given, expected)
     }
+}
+
+/// Constant-time compare, so a secret cannot be guessed byte by byte.
+pub(crate) fn same_secret(given: &str, expected: &str) -> bool {
+    given.len() == expected.len()
+        && given.bytes().zip(expected.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
 /// Middleware for every API route: let the request through if it was made on this

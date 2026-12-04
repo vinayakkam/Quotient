@@ -183,12 +183,25 @@ async fn receive(State(s): State<MetaState>, headers: HeaderMap, body: Bytes) ->
         if !s.seen.lock().unwrap().first(&m.id) {
             continue;
         }
-        // Answer Meta now; the model takes seconds and Meta retries slow webhooks.
-        let s = s.clone();
-        let meta = meta.clone();
-        tokio::spawn(async move { reply(s, meta, m).await });
+        // On a long-running server: answer Meta now and reply in the background, since
+        // the model takes seconds and Meta retries slow webhooks. On Vercel nothing runs
+        // after the response is sent, so the reply is made before answering (within the
+        // function's maxDuration); the seen-message check above stops Meta's retries from
+        // answering twice.
+        if on_serverless() {
+            reply(s.clone(), meta.clone(), m).await;
+        } else {
+            let s = s.clone();
+            let meta = meta.clone();
+            tokio::spawn(async move { reply(s, meta, m).await });
+        }
     }
     StatusCode::OK.into_response()
+}
+
+/// Vercel sets `VERCEL=1` in its functions.
+fn on_serverless() -> bool {
+    std::env::var("VERCEL").is_ok_and(|v| !v.is_empty() && v != "0")
 }
 
 async fn reply(s: MetaState, meta: Meta, m: Incoming) {

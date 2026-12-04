@@ -85,7 +85,7 @@ impl From<AccountError> for ApiError {
 impl Tenants {
     /// `legacy_db_url`: a shop database from before accounts. It is registered as the first
     /// shop (without an owner) so the first owner who signs up on this machine keeps its data.
-    pub async fn new(
+    pub(crate) async fn new(
         accounts: SqlitePool,
         shop_db_template: String,
         legacy_db_url: Option<&str>,
@@ -110,7 +110,7 @@ impl Tenants {
     }
 
     /// Create each new shop's database on Turso (see turso.rs).
-    pub fn with_turso(mut self, turso: Option<crate::turso::Turso>) -> Self {
+    pub(crate) fn with_turso(mut self, turso: Option<crate::turso::Turso>) -> Self {
         if let Some(t) = &turso {
             tracing::info!("new shops get a Turso database ({})", t.db_name(0).trim_end_matches('0'));
         }
@@ -119,7 +119,7 @@ impl Tenants {
     }
 
     /// The shop's database and router, opened on first use.
-    pub async fn shop(&self, id: i64) -> Result<(SqlitePool, Router), ApiError> {
+    pub(crate) async fn shop(&self, id: i64) -> Result<(SqlitePool, Router), ApiError> {
         if let Some(hit) = self.shops.read().await.get(&id) {
             return Ok(hit.clone());
         }
@@ -149,6 +149,7 @@ impl Tenants {
 pub fn app(t: Tenants) -> Router {
     Router::new()
         .route("/api/health", get(|| async { "ok" }))
+        .route("/api/cron/followups", get(cron_followups))
         .route("/api/auth/signup", post(signup))
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout))
@@ -580,6 +581,36 @@ async fn dispatch(State(t): State<Tenants>, mut req: Request) -> Response {
     }
 }
 
+/// One follow-up pass over every shop, for Vercel Cron (P2/T34): on Vercel no timer runs
+/// between requests. Needs `Authorization: Bearer $CRON_SECRET`, which Vercel sends
+/// itself when CRON_SECRET is set; without CRON_SECRET the route does not exist.
+async fn cron_followups(State(t): State<Tenants>, headers: HeaderMap) -> Response {
+    let Some(secret) = std::env::var("CRON_SECRET").ok().filter(|s| s.len() >= 16) else {
+        return json_error(StatusCode::NOT_FOUND, "not found");
+    };
+    let given = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
+    if !crate::access::same_secret(given, &secret) {
+        return json_error(StatusCode::UNAUTHORIZED, "bad cron secret");
+    }
+    let delay = crate::scheduler::Config::from_env().delay_minutes;
+    let (mut shops, mut drafted, mut failed) = (0, 0, 0);
+    for db in t.all_dbs().await {
+        shops += 1;
+        match crate::scheduler::run_once(&db, delay).await {
+            Ok(d) => drafted += d.len(),
+            Err(e) => {
+                failed += 1;
+                tracing::warn!("follow-up pass failed: {e}");
+            }
+        }
+    }
+    Json(json!({ "shops": shops, "drafted": drafted, "failed": failed })).into_response()
+}
+
 /// Follow-up reminders for every shop, on one timer.
 pub async fn run_scheduler(t: Tenants, config: crate::scheduler::Config) {
     tracing::info!("multi-shop follow-up scheduler: every {:?}", config.tick);
@@ -892,5 +923,36 @@ mod tests {
         assert!(accounts::shops(&accounts).await.unwrap().is_empty(), "the shop row is removed");
         // The email is still free for a retry.
         assert!(accounts::check_new_owner(&accounts, "t@t.in", "long enough pw").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn cron_runs_followups_for_every_shop_with_the_secret_only() {
+        let s = setup("cron", false).await;
+        for (shop, email) in [("Shop A", "a@a.in"), ("Shop B", "b@b.in")] {
+            let (st, _, _) = call(&s.app, REMOTE, "POST", "/api/auth/signup", None, signup_body(shop, email, true)).await;
+            assert_eq!(st, StatusCode::CREATED);
+        }
+        let bearer = |v: &str| Some(format!("Bearer {v}"));
+        let cron = |auth: Option<String>| {
+            let app = s.app.clone().layer(MockConnectInfo(REMOTE.parse::<SocketAddr>().unwrap()));
+            async move {
+                let mut req = Request::builder().uri("/api/cron/followups");
+                if let Some(a) = auth {
+                    req = req.header(header::AUTHORIZATION, a);
+                }
+                let res = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+                let st = res.status();
+                let b = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+                (st, serde_json::from_slice::<Value>(&b).unwrap_or(Value::Null))
+            }
+        };
+        // SAFETY: only this test reads CRON_SECRET.
+        unsafe { std::env::set_var("CRON_SECRET", "test-cron-secret-123456") };
+        assert_eq!(cron(None).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(cron(bearer("wrong-secret-0000000000")).await.0, StatusCode::UNAUTHORIZED);
+        let (st, body) = cron(bearer("test-cron-secret-123456")).await;
+        assert_eq!((st, body["shops"].clone(), body["failed"].clone()), (StatusCode::OK, json!(2), json!(0)));
+        unsafe { std::env::remove_var("CRON_SECRET") };
+        assert_eq!(cron(bearer("test-cron-secret-123456")).await.0, StatusCode::NOT_FOUND, "off without a secret");
     }
 }
