@@ -15,6 +15,7 @@ pub mod order;
 pub mod payment;
 pub mod pdf;
 pub mod quote;
+pub mod settings;
 
 pub use sqlx::Error as DbError;
 pub use sqlx::sqlite::SqlitePool;
@@ -81,7 +82,8 @@ mod tests {
                 "followups",
                 "orders",
                 "products",
-                "quotes"
+                "quotes",
+                "settings"
             ]
         );
 
