@@ -4,10 +4,44 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Quotient</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 16px; color: #1a1a1a; }
+      label { display: block; margin-top: 16px; font-weight: 600; }
+      input { width: 100%; box-sizing: border-box; padding: 8px; font-size: 16px; margin-top: 4px; }
+      .source { font-weight: 400; color: #595959; font-size: 14px; }
+      .row { display: flex; gap: 8px; margin-top: 20px; flex-wrap: wrap; }
+      button { padding: 8px 16px; font-size: 16px; cursor: pointer; }
+      #message { margin-top: 16px; min-height: 1.5em; }
+      .error { color: #bd0a0a; }
+      .ok { color: #067429; }
+    </style>
   </head>
   <body>
     <h1>Quotient</h1>
     <p>API status: <span id="status">checking...</span></p>
+
+    <h2>Settings</h2>
+    <p>Saved here, these override <code>.env</code> and apply immediately. Only this computer can change them.</p>
+    <form id="settings">
+      <label for="groq_api_key">Groq API key <span class="source" data-source="groq_api_key"></span></label>
+      <input id="groq_api_key" name="groq_api_key" type="password" autocomplete="off" placeholder="gsk_..." />
+
+      <label for="groq_model">Groq model <span class="source" data-source="groq_model"></span></label>
+      <input id="groq_model" name="groq_model" type="text" placeholder="openai/gpt-oss-120b" />
+
+      <label for="shop_upi_id">Shop UPI ID <span class="source" data-source="shop_upi_id"></span></label>
+      <input id="shop_upi_id" name="shop_upi_id" type="text" placeholder="yourshop@okaxis" />
+
+      <label for="shop_name">Shop name <span class="source" data-source="shop_name"></span></label>
+      <input id="shop_name" name="shop_name" type="text" />
+
+      <div class="row">
+        <button type="submit">Save</button>
+        <button type="button" id="clear-key">Remove saved API key</button>
+      </div>
+    </form>
+    <p id="message" role="status"></p>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

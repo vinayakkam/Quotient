@@ -4,14 +4,13 @@
 //! quotient-cli --customer <id> "<message>"     store a new enquiry and quote it
 //! quotient-cli --resume <approval_id>          continue after the owner decided
 //!
-//! Reads GROQ_API_KEY (required, except for --resume) and DATABASE_URL
-//! (default sqlite://quotient.db) from env or .env.
+//! Groq key, model and shop UPI id come from the settings panel, falling back to
+//! GROQ_API_KEY, GROQ_MODEL and SHOP_UPI_ID. DATABASE_URL defaults to sqlite://quotient.db.
 
 use std::process::ExitCode;
 
-use quotient_agent::{Client, Outcome, Resumed, draft_quote, on_decision};
-use quotient_core::enquiry;
-use quotient_core::payment::Payee;
+use quotient_agent::{Outcome, Resumed, draft_quote, llm_client, on_decision};
+use quotient_core::{enquiry, settings};
 
 const USAGE: &str = "usage:\n  quotient-cli --enquiry <id>\n  quotient-cli --customer <id> \"<message>\"\n  quotient-cli --resume <approval_id>";
 
@@ -49,10 +48,7 @@ async fn run() -> Result<(), String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     if let ["--resume", id] = args.as_slice() {
-        let payee = std::env::var("SHOP_UPI_ID").ok().map(|vpa| Payee {
-            vpa,
-            name: std::env::var("SHOP_NAME").unwrap_or_else(|_| "Quotient Demo Store".into()),
-        });
+        let payee = settings::payee(&pool).await.map_err(|e| e.to_string())?;
         let (resumed, sent) = on_decision(&pool, id_arg(id)?, payee.as_ref())
             .await
             .map_err(|e| e.to_string())?;
@@ -98,7 +94,10 @@ async fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    let client = Client::from_env().map_err(|e| e.to_string())?;
+    let client = llm_client(&pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("Groq API key is not set: add it in the settings panel or GROQ_API_KEY")?;
     let enquiry_id = match args.as_slice() {
         ["--enquiry", id] => id_arg(id)?,
         ["--customer", id, message] => enquiry::create_enquiry(&pool, id_arg(id)?, message)

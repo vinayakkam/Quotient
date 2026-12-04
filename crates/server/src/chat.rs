@@ -10,7 +10,7 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use quotient_agent::{ChannelError, ChatReply, Client, FlowError, handle_message};
+use quotient_agent::{ChannelError, ChatReply, Client, FlowError, handle_message, llm_client};
 use quotient_core::{
     SqlitePool,
     chat::{self, ChatMessage},
@@ -23,7 +23,8 @@ use crate::ApiError;
 #[derive(Clone)]
 struct ChatState {
     db: SqlitePool,
-    /// `None` when GROQ_API_KEY is not set; chat then answers 503.
+    /// Fixed client for tests; `None` reads the Groq key from settings on every request,
+    /// so a key saved in the settings panel works without a restart.
     llm: Option<Client>,
 }
 
@@ -66,14 +67,17 @@ async fn send(
     body: Result<Json<Inbound>, JsonRejection>,
 ) -> Result<Json<ChatReply>, ApiError> {
     let Json(m) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
-    let llm = s.llm.as_ref().ok_or_else(|| {
-        ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "GROQ_API_KEY is not set".into(),
-        )
-    })?;
+    let llm = match s.llm.clone() {
+        Some(c) => c,
+        None => llm_client(&s.db).await?.ok_or_else(|| {
+            ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Groq API key is not set: add it in the settings panel".into(),
+            )
+        })?,
+    };
     Ok(Json(
-        handle_message(llm, &s.db, m.customer_id, &m.message).await?,
+        handle_message(&llm, &s.db, m.customer_id, &m.message).await?,
     ))
 }
 
@@ -221,7 +225,7 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(body["error"], "GROQ_API_KEY is not set");
+        assert!(body["error"].as_str().unwrap().contains("settings panel"));
     }
 
     #[tokio::test]

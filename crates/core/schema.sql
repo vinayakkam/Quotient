@@ -106,3 +106,12 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_chat_customer ON chat_messages(customer_id, id);
+
+-- Runtime settings edited from the settings panel (Groq key, model, shop UPI id and name).
+-- A row here overrides the matching environment variable. Values are plain text: the DB
+-- file is local and gitignored.
+CREATE TABLE IF NOT EXISTS settings (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);

@@ -10,12 +10,13 @@ use quotient_core::{
     approval::{self, Approval, ApprovalError, Decision},
     audit::{self, AuditEntry},
     payment::{self, Payee, PaymentError, PaymentLink},
-    pdf,
+    pdf, settings,
     order::{Order, OrderError},
 };
 use serde_json::json;
 
 mod chat;
+mod settings_api;
 mod scheduler;
 
 #[tokio::main]
@@ -38,30 +39,22 @@ async fn main() {
         .await
         .unwrap_or_else(|e| panic!("cannot bind {addr}: {e}"));
     tracing::info!("listening on {addr}");
-    let llm = match quotient_agent::Client::from_env() {
-        Ok(c) => Some(c),
-        Err(e) => {
-            tracing::warn!("chat disabled: {e}");
-            None
-        }
-    };
-    let payee = payee_from_env();
-    if payee.is_none() {
-        tracing::warn!("payment links disabled: SHOP_UPI_ID not set");
+    // Keys can also be set later in the settings panel; these are startup hints only.
+    if quotient_agent::llm_client(&db).await.ok().flatten().is_none() {
+        tracing::warn!("chat disabled until a Groq API key is set (settings panel or GROQ_API_KEY)");
+    }
+    if settings::payee(&db).await.ok().flatten().is_none() {
+        tracing::warn!("payment links disabled until a shop UPI id is set (settings panel or SHOP_UPI_ID)");
     }
     tokio::spawn(scheduler::run(db.clone(), scheduler::Config::from_env()));
     let app = app(db.clone())
-        .merge(payment_router(db.clone(), payee))
-        .merge(chat::router(db, llm));
-    axum::serve(listener, app).await.expect("server error");
-}
-
-/// The shop's UPI payee from `SHOP_UPI_ID` and `SHOP_NAME`, if configured.
-fn payee_from_env() -> Option<Payee> {
-    std::env::var("SHOP_UPI_ID").ok().map(|vpa| Payee {
-        vpa,
-        name: std::env::var("SHOP_NAME").unwrap_or_else(|_| "Quotient Demo Store".into()),
-    })
+        .merge(payment_router(db.clone(), None))
+        .merge(settings_api::router(db.clone()))
+        .merge(chat::router(db, None));
+    // Peer addresses let /api/settings refuse requests from other machines.
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+        .await
+        .expect("server error");
 }
 
 fn app(db: SqlitePool) -> Router {
@@ -161,11 +154,18 @@ impl From<PaymentError> for ApiError {
     }
 }
 
+/// `payee` is a fixed payee for tests; `None` reads it from settings on every request.
 async fn link_for(db: &SqlitePool, payee: &Option<Payee>, id: i64) -> Result<PaymentLink, ApiError> {
-    let payee = payee
-        .as_ref()
-        .ok_or_else(|| ApiError(StatusCode::SERVICE_UNAVAILABLE, "SHOP_UPI_ID is not set".into()))?;
-    Ok(payment::create_payment_link(db, id, payee).await?)
+    let payee = match payee {
+        Some(p) => p.clone(),
+        None => settings::payee(db).await?.ok_or_else(|| {
+            ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "shop UPI id is not set: add it in the settings panel or SHOP_UPI_ID".into(),
+            )
+        })?,
+    };
+    Ok(payment::create_payment_link(db, id, &payee).await?)
 }
 
 /// `{order_id, amount_paise, upi_url, qr_svg}` for an open, unpaid order.
@@ -230,7 +230,7 @@ async fn decide(
     // reject closes the enquiry. The decision is already saved, so a failure here is
     // logged, not returned; `quotient-cli --resume` can retry it.
     if decided.action_type == "send_quote"
-        && let Err(e) = quotient_agent::on_decision(&db, id, payee_from_env().as_ref()).await
+        && let Err(e) = quotient_agent::on_decision(&db, id, settings::payee(&db).await?.as_ref()).await
     {
         tracing::warn!("approval {id}: follow-up after decision failed: {e}");
     }
