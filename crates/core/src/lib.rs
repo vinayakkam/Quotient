@@ -11,6 +11,7 @@ pub mod chat;
 pub mod customer;
 pub mod enquiry;
 pub mod followup;
+pub mod metrics;
 pub mod order;
 pub mod payment;
 pub mod pdf;
