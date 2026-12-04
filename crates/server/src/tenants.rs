@@ -433,21 +433,21 @@ async fn portal_logo(State(t): State<Tenants>, axum::extract::Path(id): axum::ex
         return json_error(StatusCode::NOT_FOUND, "no logo");
     };
     match quotient_core::logo::get(&db).await {
-        Ok(Some(jpeg)) => (
+        Ok(Some(img)) => (
             [
-                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CONTENT_TYPE, img.content_type),
                 (header::CACHE_CONTROL, "private, no-cache"),
                 (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             ],
-            jpeg.bytes,
+            img.bytes,
         )
             .into_response(),
         _ => json_error(StatusCode::NOT_FOUND, "no logo"),
     }
 }
 
-/// The signed-in customer's chat link at shop `id`: the shop gets (or keeps) a customer
-/// record for the phone, and a link the owner already shared stays valid.
+/// The signed-in customer's chat link at shop `id`, on the shop's customer record for
+/// this portal account (made on first use).
 async fn portal_chat(
     State(t): State<Tenants>,
     headers: HeaderMap,
@@ -460,10 +460,10 @@ async fn portal_chat(
         return Err(ApiError(StatusCode::NOT_FOUND, "shop not found".into()));
     }
     let (db, _) = t.shop(id).await?;
-    let (customer, _) = quotient_core::customer::find_or_create_by_phone(&db, &me.phone, Some(&me.name))
-        .await?
-        .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "this account's phone number is not valid".into()))?;
-    let token = quotient_core::customer::link_or_new(&db, customer.id)
+    // The portal account's own record at this shop, never one found by phone (see
+    // customer::portal_customer).
+    let customer = quotient_core::customer::portal_customer(&db, me.id, &me.name).await?;
+    let token = quotient_core::customer::link_or_new(&db, customer)
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "customer not found".into()))?;
     let public = ShopTag(id).link_token(&token);
@@ -732,5 +732,96 @@ mod tests {
         let (_, set, _) = call(&s.app, LOCAL, "GET", "/api/settings", owner.as_deref(), None).await;
         assert_eq!(set["shop_name"]["value"], "Patil Hardware");
         assert_ne!(set["shop_address"]["value"], "Elsewhere");
+    }
+
+    /// Like `call`, with a raw Cookie header; returns the customer cookie a response sets.
+    async fn scall(app: &Router, method: &str, uri: &str, cookie: Option<String>, body: Option<Value>) -> (StatusCode, Value, Option<String>) {
+        let mut req = Request::builder().method(method).uri(uri).header("content-type", "application/json");
+        if let Some(c) = cookie {
+            req = req.header(header::COOKIE, c);
+        }
+        let app = app.clone().layer(MockConnectInfo(REMOTE.parse::<SocketAddr>().unwrap()));
+        let res = app.oneshot(req.body(body.map_or(Body::empty(), |b| Body::from(b.to_string()))).unwrap()).await.unwrap();
+        let status = res.status();
+        let token = res
+            .headers()
+            .get(header::SET_COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|c| c.split(';').next())
+            .and_then(|kv| kv.strip_prefix(&format!("{SHOPPER_COOKIE}=")))
+            .map(str::to_owned);
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null), token)
+    }
+
+    #[tokio::test]
+    async fn customer_portal_login_shops_and_chat_links() {
+        let s = setup("portal", false).await;
+        let (st, _, owner) = call(&s.app, REMOTE, "POST", "/api/auth/signup", None, Some(json!({
+            "shop_name": "Patil Hardware", "email": "o@o.in", "password": "long enough pw", "demo": true, "shop_type": "hardware",
+        }))).await;
+        assert_eq!(st, StatusCode::CREATED);
+        let owner = format!("{COOKIE}={}", owner.unwrap());
+
+        // Sign-up: bad phone, short password, then a good one; the same phone again is a 409.
+        let body = |phone: &str, pw: &str| Some(json!({ "name": "Asha", "phone": phone, "password": pw }));
+        assert_eq!(scall(&s.app, "POST", "/api/shopper/signup", None, body("12", "long enough pw")).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(scall(&s.app, "POST", "/api/shopper/signup", None, body("+919900011122", "short")).await.0, StatusCode::BAD_REQUEST);
+        let (st, me, tok) = scall(&s.app, "POST", "/api/shopper/signup", None, body("+91 99000 11122", "long enough pw")).await;
+        assert_eq!((st, me["phone"].clone()), (StatusCode::CREATED, json!("+919900011122")));
+        let shopper = format!("{SHOPPER_COOKIE}={}", tok.unwrap());
+        assert_eq!(scall(&s.app, "POST", "/api/shopper/signup", None, body("+919900011122", "long enough pw")).await.0, StatusCode::CONFLICT);
+
+        // Login: wrong password 401, right one sets a new cookie.
+        let login = |pw: &str| Some(json!({ "phone": "+919900011122", "password": pw }));
+        assert_eq!(scall(&s.app, "POST", "/api/shopper/login", None, login("wrong password")).await.0, StatusCode::UNAUTHORIZED);
+        let (st, _, tok2) = scall(&s.app, "POST", "/api/shopper/login", None, login("long enough pw")).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(tok2.is_some());
+
+        // The two logins never stand in for each other.
+        assert_eq!(scall(&s.app, "GET", "/api/portal/shops", None, None).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(scall(&s.app, "GET", "/api/portal/shops", Some(owner.clone()), None).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(scall(&s.app, "GET", "/api/shopper/me", Some(owner.clone()), None).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(scall(&s.app, "GET", "/api/orders", Some(shopper.clone()), None).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(scall(&s.app, "GET", "/api/auth/me", Some(shopper.clone()), None).await.0, StatusCode::UNAUTHORIZED);
+
+        // The portal lists the shop with its type.
+        let (st, shops, _) = scall(&s.app, "GET", "/api/portal/shops", Some(shopper.clone()), None).await;
+        assert_eq!(st, StatusCode::OK);
+        let shop = shops.as_array().unwrap().iter().find(|x| x["name"] == "Patil Hardware").unwrap().clone();
+        let id = shop["id"].as_i64().unwrap();
+        assert_eq!(shop["type"], "Hardware and building materials");
+
+        // Chat link: the same one each time, routed to that shop, on the customer's own record.
+        let chat = format!("/api/portal/shops/{id}/chat");
+        let (st, a, _) = scall(&s.app, "POST", &chat, Some(shopper.clone()), None).await;
+        assert_eq!(st, StatusCode::OK);
+        let (_, b, _) = scall(&s.app, "POST", &chat, Some(shopper.clone()), None).await;
+        assert_eq!(a["path"], b["path"]);
+        let path = a["path"].as_str().unwrap();
+        let token = path.strip_prefix("/chat.html?c=").unwrap().split('&').next().unwrap();
+        assert!(token.starts_with(&format!("s{id}-")));
+        let (st, thread, _) = scall(&s.app, "GET", &format!("/api/c/{token}"), None, None).await;
+        assert_eq!((st, thread["customer"]["name"].clone()), (StatusCode::OK, json!("Asha")));
+        assert_eq!(scall(&s.app, "POST", "/api/portal/shops/999/chat", Some(shopper.clone()), None).await.0, StatusCode::NOT_FOUND);
+
+        // Someone who signs up with an existing customer's phone (Ramesh Patil in the demo
+        // data) gets a record of their own, not Ramesh's chats.
+        let (st, _, tok) = scall(&s.app, "POST", "/api/shopper/signup", None, Some(json!({
+            "name": "Not Ramesh", "phone": "+919820011001", "password": "long enough pw",
+        }))).await;
+        assert_eq!(st, StatusCode::CREATED);
+        let other = format!("{SHOPPER_COOKIE}={}", tok.unwrap());
+        let (_, c, _) = scall(&s.app, "POST", &chat, Some(other), None).await;
+        let token = c["path"].as_str().unwrap().strip_prefix("/chat.html?c=").unwrap().split('&').next().unwrap().to_owned();
+        let (_, thread, _) = scall(&s.app, "GET", &format!("/api/c/{token}"), None, None).await;
+        assert_eq!(thread["customer"]["name"], "Not Ramesh");
+        assert!(thread["messages"].as_array().unwrap().is_empty());
+
+        // Logout ends the customer session.
+        let (st, _, _) = scall(&s.app, "POST", "/api/shopper/logout", Some(shopper.clone()), None).await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        assert_eq!(scall(&s.app, "GET", "/api/shopper/me", Some(shopper), None).await.0, StatusCode::UNAUTHORIZED);
     }
 }
