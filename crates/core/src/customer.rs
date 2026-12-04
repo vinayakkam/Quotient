@@ -58,6 +58,29 @@ pub async fn new_link(pool: &SqlitePool, id: i64) -> Result<Option<String>, DbEr
     Ok(row.map(|(t,)| t))
 }
 
+/// The shop's customer record for a portal account, made on first use. It is matched by
+/// the portal account only, never by phone: phone numbers at sign-up are not verified,
+/// so matching by phone would hand anyone who types a number that person's chats.
+pub async fn portal_customer(pool: &SqlitePool, shopper_id: i64, name: &str) -> Result<i64, DbError> {
+    let found: Option<(i64,)> = crate::db::query_as("SELECT id FROM customers WHERE portal_shopper_id = ?")
+        .bind(shopper_id)
+        .fetch_optional(pool)
+        .await?;
+    if let Some((id,)) = found {
+        return Ok(id);
+    }
+    let (id,): (i64,) = crate::db::query_as(
+        "INSERT INTO customers (name, notes, portal_shopper_id) VALUES (?, 'Signed up in the customer portal', ?)
+         ON CONFLICT(portal_shopper_id) DO UPDATE SET name = customers.name
+         RETURNING id",
+    )
+    .bind(name.trim())
+    .bind(shopper_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(id)
+}
+
 /// The customer's current chat link token, making one only if none exists (so a link the
 /// owner already shared keeps working).
 pub async fn link_or_new(pool: &SqlitePool, id: i64) -> Result<Option<String>, DbError> {

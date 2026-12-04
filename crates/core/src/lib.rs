@@ -61,6 +61,11 @@ async fn migrate(pool: &SqlitePool) -> Result<(), DbError> {
             "ALTER TABLE customers ADD COLUMN link_token TEXT",
         ),
         ("products", "hsn", "ALTER TABLE products ADD COLUMN hsn TEXT"),
+        (
+            "customers",
+            "portal_shopper_id",
+            "ALTER TABLE customers ADD COLUMN portal_shopper_id INTEGER",
+        ),
     ];
     for (table, column, alter) in added {
         let (present,): (i64,) = crate::db::query_as(
@@ -78,7 +83,8 @@ async fn migrate(pool: &SqlitePool) -> Result<(), DbError> {
     }
     // Indexes on added columns, after the columns exist.
     crate::db::raw_sql(
-        "CREATE UNIQUE INDEX IF NOT EXISTS customers_link_token ON customers(link_token)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS customers_link_token ON customers(link_token);
+         CREATE UNIQUE INDEX IF NOT EXISTS customers_portal_shopper ON customers(portal_shopper_id);",
     )
     .execute(pool)
     .await?;

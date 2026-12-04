@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS customers (
     phone  TEXT UNIQUE,                                   -- NULL allowed for chat-only customers
     notes  TEXT,
     gstin  TEXT,                                          -- B2B customers only
-    link_token TEXT                                       -- secret of the customer's chat link
+    link_token TEXT,                                      -- secret of the customer's chat link
+    portal_shopper_id INTEGER                             -- portal account (accounts.shoppers) this record belongs to
 );
 
 CREATE TABLE IF NOT EXISTS enquiries (
