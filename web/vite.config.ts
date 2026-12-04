@@ -13,6 +13,7 @@ export default defineConfig({
         approvals: resolve(__dirname, "approvals.html"),
         enquiries: resolve(__dirname, "enquiries.html"),
         orders: resolve(__dirname, "orders.html"),
+        customers: resolve(__dirname, "customers.html"),
         approval: resolve(__dirname, "approval.html"),
         editQuote: resolve(__dirname, "edit-quote.html"),
         catalog: resolve(__dirname, "catalog.html"),

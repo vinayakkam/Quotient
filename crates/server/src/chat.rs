@@ -42,6 +42,8 @@ pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
         .route("/api/chat", post(send))
         .route("/api/chat/{customer_id}", get(thread))
         .route("/api/customers", get(customers))
+        .route("/api/customers/summary", get(customers_summary))
+        .route("/api/customers/{id}/history", get(customer_history))
         .route("/api/customers/{id}/gstin", put(set_gstin))
         .with_state(ChatState { db, llm, limit: Arc::new(RateLimit::from_env()) })
 }
@@ -119,6 +121,24 @@ async fn thread(
 
 async fn customers(State(s): State<ChatState>) -> Result<Json<Vec<Customer>>, ApiError> {
     Ok(Json(customer::list_customers(&s.db).await?))
+}
+
+/// Customers with enquiry and order counts, paid and unpaid totals, most recent first.
+async fn customers_summary(
+    State(s): State<ChatState>,
+) -> Result<Json<Vec<customer::CustomerStats>>, ApiError> {
+    Ok(Json(customer::list_with_stats(&s.db).await?))
+}
+
+/// One customer's enquiries with their latest quote and order, newest first.
+async fn customer_history(
+    State(s): State<ChatState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<customer::HistoryLine>>, ApiError> {
+    if customer::get_customer(&s.db, id).await?.is_none() {
+        return Err(ApiError(StatusCode::NOT_FOUND, format!("customer {id} not found")));
+    }
+    Ok(Json(customer::history(&s.db, id).await?))
 }
 
 #[derive(Deserialize)]
@@ -211,6 +231,12 @@ mod tests {
     async fn chat_round_trip() {
         let app = router(db("round-trip").await, Some(fake_groq().await));
 
+        let (s, summary) = call(&app, "GET", "/api/customers/summary", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(summary[0]["enquiries"].is_i64() && summary[0].get("link_token").is_none());
+        let (s, hist) = call(&app, "GET", "/api/customers/1/history", None).await;
+        assert_eq!((s, hist.is_array()), (StatusCode::OK, true));
+        assert_eq!(call(&app, "GET", "/api/customers/999/history", None).await.0, StatusCode::NOT_FOUND);
         let (s, list) = call(&app, "GET", "/api/customers", None).await;
         assert_eq!((s, list.as_array().unwrap().len()), (StatusCode::OK, 10));
 
