@@ -59,9 +59,24 @@ async fn run() -> Result<(), String> {
             } => {
                 println!("quote {quote_id} approved; message for the customer:\n{customer_message}")
             }
-            Resumed::Edited {
-                quote_id, payload, ..
-            } => println!("quote {quote_id} edited by owner (re-plan comes in P1/T8):\n{payload}"),
+            Resumed::Replanned {
+                old_quote_id,
+                quote,
+                approval_id,
+                error,
+                ..
+            } => match error {
+                None => println!(
+                    "quote {old_quote_id} edited by owner; rebuilt as quote {} (total {})\n\
+                     waiting for owner approval {approval_id}",
+                    quote["id"],
+                    rupees(&quote["total_paise"])
+                ),
+                Some(e) => println!(
+                    "owner edit could not be applied: {e}\n\
+                     original quote {old_quote_id} is back in the queue as approval {approval_id}"
+                ),
+            },
             Resumed::Rejected {
                 quote_id, reason, ..
             } => println!("quote {quote_id} rejected: {reason}\nnothing sent; enquiry closed"),
