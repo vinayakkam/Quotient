@@ -1,3 +1,23 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = [".", "crates/*"]
+
+# The Vercel function (P2/T34): Vercel's Rust runtime builds each [[bin]] whose path is
+# under api/ from the repository-root Cargo.toml. It wraps the same API as
+# crates/server (quotient_server::app_from_env).
+[package]
+name = "quotient-vercel"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "main"
+path = "api/main.rs"
+
+[dependencies]
+quotient-server = { path = "crates/server" }
+tokio = { version = "1.54.1", features = ["full"] }
+tower = "0.5.3"
+tracing-subscriber = "0.3.23"
+vercel_runtime = { version = "2", features = ["axum"] }
