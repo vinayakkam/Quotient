@@ -345,10 +345,26 @@ async fn mark_paid(
     let Json(body) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
     let order = payment::mark_paid(&db, id, body.reference.as_deref()).await?;
     // The payment stands even if the thank-you message cannot be stored.
-    if let Err(e) = payment::send_receipt(&db, id).await {
-        tracing::error!("order {id} paid, but the receipt was not sent: {e}");
+    match payment::send_receipt(&db, id).await {
+        // Also on WhatsApp. Twilio cannot fetch the PDF from this laptop, so the message
+        // points to the customer's chat link, where the invoice is attached.
+        Ok(msg) => {
+            let text = match invoice_link(&db, msg.customer_id).await {
+                Some(link) => format!("{}\nDownload it from your chat: {link}", msg.text.replace(" is attached.", " is ready.")),
+                None => msg.text.replace(" is attached.", " is in your chat with the shop."),
+            };
+            whatsapp::send(&db, msg.customer_id, &text).await;
+        }
+        Err(e) => tracing::error!("order {id} paid, but the receipt was not sent: {e}"),
     }
     Ok(Json(order))
+}
+
+/// The customer's chat link on the public web app, when both exist.
+async fn invoice_link(db: &SqlitePool, customer_id: i64) -> Option<String> {
+    let app = settings::lookup(db, settings::PUBLIC_APP_URL, "PUBLIC_APP_URL").await.ok()??.0;
+    let token = quotient_core::customer::get_customer(db, customer_id).await.ok()??.link_token?;
+    Some(format!("{}/chat.html?c={token}", app.trim_end_matches('/')))
 }
 
 /// Demo metrics. Manual minutes per enquiry from `METRICS_BASELINE_MINUTES` (default 12).
