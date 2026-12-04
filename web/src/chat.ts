@@ -10,6 +10,7 @@ import "./shell";
 import { authFetch } from "./auth";
 import { installButton, isInstalled, isIos, useManifest } from "./pwa";
 import { icon } from "./shell";
+import { extraText, quoteCard, quoteIdFrom, type QuoteCard } from "./quote-card";
 
 type Customer = { id: number; name: string; phone: string | null };
 type Message = {
@@ -100,7 +101,20 @@ function dayLabel(d: Date): string {
   return DAY.format(d);
 }
 
+const fetchQuote = (id: number) => api<QuoteCard>(base ? `${base}/quotes/${id}` : `/api/quotes/${id}`);
+
 function bubble(m: Message) {
+  const quoteId = quoteIdFrom(m.pdf_url);
+  if (quoteId !== null) {
+    // A sent quotation: card with items, totals, Pay and PDF instead of the raw text.
+    const b = el("div", `msg ${m.direction} has-card`);
+    const notes = extraText(m.text);
+    if (notes) b.append(el("p", "qc-notes", notes));
+    b.append(quoteCard(quoteId, m, fetchQuote));
+    const d = when(m.created_at);
+    b.append(el("time", "time", Number.isNaN(d.getTime()) ? m.created_at : TIME.format(d)));
+    return b;
+  }
   const b = el("div", `msg ${m.direction}`, m.text);
   if (m.pdf_url || m.upi_url || m.qr_url) {
     const files = el("div", "files");
@@ -156,8 +170,22 @@ function render(messages: Message[], force = false) {
     );
   }
   thread.replaceChildren(...nodes);
-  if (nearBottom || force) thread.scrollTop = thread.scrollHeight;
+  stick = nearBottom || force;
+  if (stick) thread.scrollTop = thread.scrollHeight;
 }
+
+// Quote cards and QR images load after the thread is drawn and make it taller: keep the
+// newest message in view unless the reader has scrolled up.
+let stick = true;
+thread.addEventListener("scroll", () => {
+  stick = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120;
+});
+new ResizeObserver(() => {
+  if (stick) thread.scrollTop = thread.scrollHeight;
+}).observe(thread);
+new MutationObserver(() => {
+  if (stick) thread.scrollTop = thread.scrollHeight;
+}).observe(thread, { childList: true, subtree: true });
 
 async function load(): Promise<Message[] | null> {
   if (base) return (await api<Me>(base)).messages;

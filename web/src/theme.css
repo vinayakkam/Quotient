@@ -114,6 +114,10 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 /* Primary: filled, with the 1px offset from the mockup. */
 button.primary { color: var(--on-strong); background: var(--strong); border-color: var(--strong); box-shadow: 2px 2px 0 var(--border); }
 button.primary:hover { opacity: 0.88; }
+/* Links that act as buttons. */
+a.button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 14px; border-radius: var(--radius); border: 1px solid var(--text); color: var(--text); background: var(--bg); text-decoration: none; font-weight: 600; }
+a.button:hover { background: var(--surface); }
+a.button.primary { color: var(--on-strong); background: var(--strong); border-color: var(--strong); }
 button.ghost { border-color: transparent; background: transparent; }
 button.ghost:hover { background: var(--surface); }
 

@@ -46,6 +46,21 @@
       .typing span:nth-child(3) { animation-delay: 0.4s; }
       @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
       @media (prefers-reduced-motion: reduce) { .typing span { animation: none; opacity: 0.6; } }
+      .msg.has-card { width: min(92%, 400px); white-space: normal; padding: 12px; }
+      .qc-notes { margin: 0 0 10px; white-space: pre-wrap; font-size: 14px; }
+      .qc-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+      .qc-lines { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+      .qc-lines li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+      .qc-totals { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+      .qc-totals dd { margin: 0; }
+      .qc-total { display: flex; justify-content: space-between; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--text); font-weight: 800; font-size: 17px; }
+      .qc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+      .qc-actions .primary { flex: 1 1 100%; }
+      .qc-actions .meta { margin: 0; font-weight: 600; color: var(--text); }
+      .qc-qr { margin-top: 8px; font-size: 13px; }
+      .qc-qr summary { cursor: pointer; color: var(--muted); }
+      /* The QR stays on white in both themes so phones can scan it. */
+      .qc-qr img { display: block; width: 180px; height: 180px; margin-top: 8px; background: #fff; padding: 8px; border-radius: 8px; }
       .empty { margin: auto; text-align: center; color: var(--muted); max-width: 300px; }
 
       #state { margin: 0; padding: 4px var(--space-4) 0; min-height: 1.6em; font-size: 13px; color: var(--muted); }
