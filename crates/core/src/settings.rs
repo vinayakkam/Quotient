@@ -12,6 +12,8 @@ pub const SHOP_UPI_ID: &str = "shop_upi_id";
 pub const SHOP_NAME: &str = "shop_name";
 /// The shop's GSTIN, printed on quotes. Optional: small shops below the GST threshold have none.
 pub const SHOP_GSTIN: &str = "shop_gstin";
+/// Kind of shop (demo::SHOP_TYPES key), chosen at sign-up; shown to customers in the portal.
+pub const SHOP_TYPE: &str = "shop_type";
 /// One-line shop address for the quote header.
 pub const SHOP_ADDRESS: &str = "shop_address";
 pub const TWILIO_ACCOUNT_SID: &str = "twilio_account_sid";
@@ -34,13 +36,14 @@ pub const META_VERIFY_TOKEN: &str = "meta_verify_token";
 pub const PUBLIC_APP_URL: &str = "public_app_url";
 
 /// Every setting the panel edits, with the environment variable it overrides.
-pub const KEYS: [(&str, &str); 15] = [
+pub const KEYS: [(&str, &str); 16] = [
     (GROQ_API_KEY, "GROQ_API_KEY"),
     (GROQ_MODEL, "GROQ_MODEL"),
     (SHOP_UPI_ID, "SHOP_UPI_ID"),
     (SHOP_NAME, "SHOP_NAME"),
     (SHOP_GSTIN, "SHOP_GSTIN"),
     (SHOP_ADDRESS, "SHOP_ADDRESS"),
+    (SHOP_TYPE, "SHOP_TYPE"),
     (TWILIO_ACCOUNT_SID, "TWILIO_ACCOUNT_SID"),
     (TWILIO_AUTH_TOKEN, "TWILIO_AUTH_TOKEN"),
     (TWILIO_WHATSAPP_FROM, "TWILIO_WHATSAPP_FROM"),

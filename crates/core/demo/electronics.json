@@ -1,0 +1,131 @@
+{
+ "products": [
+  {
+   "name": "Redmi 13C, 4 GB / 128 GB",
+   "unit": "pcs",
+   "price": 9999,
+   "gst": 18,
+   "stock": 12,
+   "category": "phones",
+   "hsn": "8517"
+  },
+  {
+   "name": "Samsung Galaxy A15, 6 GB / 128 GB",
+   "unit": "pcs",
+   "price": 15499,
+   "gst": 18,
+   "stock": 8,
+   "category": "phones",
+   "hsn": "8517"
+  },
+  {
+   "name": "boAt Airdopes 141",
+   "unit": "pcs",
+   "price": 1299,
+   "gst": 18,
+   "stock": 30,
+   "category": "audio",
+   "hsn": "8518"
+  },
+  {
+   "name": "JBL Go 3 Bluetooth Speaker",
+   "unit": "pcs",
+   "price": 2999,
+   "gst": 18,
+   "stock": 10,
+   "category": "audio",
+   "hsn": "8518"
+  },
+  {
+   "name": "Mi 20W USB-C Charger",
+   "unit": "pcs",
+   "price": 599,
+   "gst": 18,
+   "stock": 40,
+   "category": "accessories",
+   "hsn": "8504"
+  },
+  {
+   "name": "USB-C Cable, 1 m",
+   "unit": "pcs",
+   "price": 199,
+   "gst": 18,
+   "stock": 80,
+   "category": "accessories",
+   "hsn": "8544"
+  },
+  {
+   "name": "SanDisk 64 GB microSD",
+   "unit": "pcs",
+   "price": 549,
+   "gst": 18,
+   "stock": 50,
+   "category": "storage",
+   "hsn": "8523"
+  },
+  {
+   "name": "HP 15.6 inch Laptop Bag",
+   "unit": "pcs",
+   "price": 899,
+   "gst": 18,
+   "stock": 15,
+   "category": "accessories",
+   "hsn": "4202"
+  },
+  {
+   "name": "Logitech M235 Wireless Mouse",
+   "unit": "pcs",
+   "price": 749,
+   "gst": 18,
+   "stock": 25,
+   "category": "computer",
+   "hsn": "8471"
+  },
+  {
+   "name": "TP-Link Archer C6 Router",
+   "unit": "pcs",
+   "price": 2499,
+   "gst": 18,
+   "stock": 10,
+   "category": "networking",
+   "hsn": "8517"
+  },
+  {
+   "name": "Philips LED TV 43 inch Full HD",
+   "unit": "pcs",
+   "price": 21990,
+   "gst": 28,
+   "stock": 4,
+   "category": "tv",
+   "hsn": "8528"
+  },
+  {
+   "name": "Tempered Glass Screen Guard",
+   "unit": "pcs",
+   "price": 149,
+   "gst": 18,
+   "stock": 100,
+   "category": "accessories",
+   "hsn": "7007"
+  }
+ ],
+ "customers": [
+  {
+   "name": "Sharma IT Solutions",
+   "phone": "+919900200201",
+   "gstin": "27ABCDE1234F1Z0"
+  },
+  {
+   "name": "Anita Desai",
+   "phone": "+919900200202"
+  },
+  {
+   "name": "City College Lab",
+   "phone": "+919900200203"
+  },
+  {
+   "name": "Rohit Verma",
+   "phone": "+919900200204"
+  }
+ ]
+}

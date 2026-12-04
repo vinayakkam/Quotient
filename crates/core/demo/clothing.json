@@ -1,0 +1,131 @@
+{
+ "products": [
+  {
+   "name": "Men's Cotton Shirt, white, M",
+   "unit": "pcs",
+   "price": 799,
+   "gst": 5,
+   "stock": 30,
+   "category": "menswear",
+   "hsn": "6205"
+  },
+  {
+   "name": "Men's Jeans, slim fit, 32",
+   "unit": "pcs",
+   "price": 1299,
+   "gst": 12,
+   "stock": 25,
+   "category": "menswear",
+   "hsn": "6203"
+  },
+  {
+   "name": "Women's Kurti, cotton, L",
+   "unit": "pcs",
+   "price": 699,
+   "gst": 5,
+   "stock": 40,
+   "category": "womenswear",
+   "hsn": "6204"
+  },
+  {
+   "name": "Silk Saree with blouse piece",
+   "unit": "pcs",
+   "price": 3499,
+   "gst": 5,
+   "stock": 10,
+   "category": "womenswear",
+   "hsn": "5007"
+  },
+  {
+   "name": "Kids T-shirt, 6-7 years",
+   "unit": "pcs",
+   "price": 299,
+   "gst": 5,
+   "stock": 50,
+   "category": "kidswear",
+   "hsn": "6109"
+  },
+  {
+   "name": "School Uniform Set, size 30",
+   "unit": "set",
+   "price": 650,
+   "gst": 5,
+   "stock": 60,
+   "category": "kidswear",
+   "hsn": "6203"
+  },
+  {
+   "name": "Cotton Bedsheet, double",
+   "unit": "pcs",
+   "price": 899,
+   "gst": 12,
+   "stock": 20,
+   "category": "home",
+   "hsn": "6302"
+  },
+  {
+   "name": "Bath Towel, cotton",
+   "unit": "pcs",
+   "price": 349,
+   "gst": 12,
+   "stock": 45,
+   "category": "home",
+   "hsn": "6302"
+  },
+  {
+   "name": "Men's Leather Belt",
+   "unit": "pcs",
+   "price": 499,
+   "gst": 12,
+   "stock": 30,
+   "category": "accessories",
+   "hsn": "4203"
+  },
+  {
+   "name": "Socks, pack of 3",
+   "unit": "pack",
+   "price": 199,
+   "gst": 5,
+   "stock": 70,
+   "category": "accessories",
+   "hsn": "6115"
+  },
+  {
+   "name": "Woollen Shawl",
+   "unit": "pcs",
+   "price": 1199,
+   "gst": 12,
+   "stock": 15,
+   "category": "womenswear",
+   "hsn": "6214"
+  },
+  {
+   "name": "Formal Trousers, 34",
+   "unit": "pcs",
+   "price": 999,
+   "gst": 12,
+   "stock": 20,
+   "category": "menswear",
+   "hsn": "6203"
+  }
+ ],
+ "customers": [
+  {
+   "name": "Greenfield School",
+   "phone": "+919876500501",
+   "gstin": "27ABCDE1234F1Z0"
+  },
+  {
+   "name": "Sneha Kulkarni",
+   "phone": "+919876500502"
+  },
+  {
+   "name": "Wedding Planner Ravi",
+   "phone": "+919876500503"
+  },
+  {
+   "name": "Hotel Sea View",
+   "phone": "+919876500504"
+  }
+ ]
+}
