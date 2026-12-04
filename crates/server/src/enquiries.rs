@@ -3,6 +3,7 @@
 //! GET  /api/enquiries?status=&limit=   newest first (`status=failed` is the follow-up list)
 //! GET  /api/enquiries/{id}             the enquiry with its quotes
 //! POST /api/enquiries/{id}/retry       run the assistant again on a `failed` enquiry
+//! GET  /api/enquiries/{id}/history     audit entries for the enquiry, oldest first
 
 use axum::{
     Json, Router,
@@ -13,6 +14,7 @@ use axum::{
 use quotient_agent::{Client, FlowError, Outcome, draft_quote, llm_client};
 use quotient_core::{
     SqlitePool,
+    audit::{self, AuditEntry},
     enquiry::{self, Enquiry},
     quote::{self, Quote},
 };
@@ -33,6 +35,7 @@ pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
         .route("/api/enquiries", get(list))
         .route("/api/enquiries/{id}", get(detail))
         .route("/api/enquiries/{id}/retry", post(retry))
+        .route("/api/enquiries/{id}/history", get(history))
         .with_state(EnquiryState { db, llm })
 }
 
@@ -95,6 +98,13 @@ async fn detail(
         enquiry: e.into(),
         quotes,
     }))
+}
+
+async fn history(
+    State(s): State<EnquiryState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<AuditEntry>>, ApiError> {
+    Ok(Json(audit::for_enquiry(&s.db, id).await?))
 }
 
 /// Only `failed` enquiries, so a retry never creates a second quote for a live one.
@@ -226,6 +236,11 @@ mod tests {
         assert_eq!((s, d["status"].clone()), (StatusCode::OK, json!("quoted")));
         assert_eq!(d["parsed"]["items"][0]["description"], "LED bulb 9W");
         assert_eq!(d["quotes"][0]["lines"][0]["product_id"], 18);
+        let (s, h) = call(&app, "GET", &format!("/api/enquiries/{id}/history")).await;
+        assert_eq!(s, StatusCode::OK);
+        let actions: Vec<&str> = h.as_array().unwrap().iter().filter_map(|e| e["action"].as_str()).collect();
+        assert!(actions.contains(&"tool.create_quote"), "{actions:?}");
+        assert!(actions.contains(&"approval.requested"), "{actions:?}");
         let (s, _) = call(&app, "GET", "/api/enquiries/999").await;
         assert_eq!(s, StatusCode::NOT_FOUND);
     }

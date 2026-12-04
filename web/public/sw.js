@@ -4,7 +4,7 @@
 // - /api: never cached, so prices, stock and approvals are always live.
 
 const CACHE = "quotient-shell-v2";
-const PAGES = ["/owner.html", "/chat.html", "/catalog.html", "/database.html", "/"];
+const PAGES = ["/owner.html", "/approval.html", "/chat.html", "/catalog.html", "/database.html", "/"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(PAGES)).catch(() => {}));

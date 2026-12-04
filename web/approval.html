@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Quotient" />
+    <title>Approval</title>
+    <style>
+      .detail { max-width: 760px; }
+      .back { display: inline-flex; align-items: center; gap: 6px; margin-top: var(--space-4); text-decoration: none; color: var(--muted); font-weight: 600; }
+      .back:hover { color: var(--text); }
+      .title-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+      .title-row h1 { margin: var(--space-2) 0; }
+      .who { display: flex; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
+      .who strong { display: block; }
+      .who .right { text-align: right; }
+      .enquiry { margin: var(--space-3) 0; padding: var(--space-3); border-left: 3px solid var(--text); background: var(--surface); white-space: pre-wrap; }
+      .warnings { border: 2px solid var(--text); border-radius: var(--radius); padding: var(--space-3) var(--space-4); margin: var(--space-3) 0; }
+      .warnings h2 { font-size: 15px; margin: 0 0 4px; }
+      .warnings ul { margin: 0; padding-left: 20px; }
+      .tabs { margin-top: var(--space-4); }
+      .panel { padding: var(--space-4) 0; }
+      .totals { display: grid; grid-template-columns: 1fr auto; gap: 4px 24px; max-width: 320px; margin: var(--space-3) 0 0 auto; }
+      .totals dt { color: var(--muted); }
+      .totals dd { margin: 0; }
+      .totals .grand { font-weight: 800; font-size: 18px; color: var(--text); border-top: 1px solid var(--text); padding-top: 6px; }
+      .message { white-space: pre-wrap; background: var(--surface); border-radius: var(--radius); padding: var(--space-3); }
+      .summary h4 { margin: var(--space-3) 0 var(--space-1); }
+      .summary p, .summary ul, .summary ol { margin: var(--space-2) 0; }
+      .history { list-style: none; padding: 0; margin: 0; }
+      .history li { display: grid; grid-template-columns: 72px 1fr; gap: var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
+      .history .who-did { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+      .actions { position: sticky; bottom: 0; display: flex; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-3) 0; background: var(--bg); border-top: 1px solid var(--border); }
+      .actions button { flex: 1 1 120px; }
+      .reject-form { display: flex; gap: var(--space-2); flex-wrap: wrap; width: 100%; }
+      .reject-form input { flex: 1 1 220px; }
+      #flash { margin: var(--space-2) 0 0; }
+      #flash:empty { display: none; }
+      .totals dt.grand, .totals dd.grand { margin-top: 4px; }
+      @media (max-width: 768px) {
+        .actions { bottom: calc(68px + env(safe-area-inset-bottom)); }
+        .who .right { text-align: left; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="detail">
+      <a class="back" href="/owner.html#approvals-h">← Approvals</a>
+      <div class="title-row">
+        <h1 id="title">Approval</h1>
+        <span id="state-badge" class="badge strong" hidden></span>
+      </div>
+      <div class="who" id="who"></div>
+      <p id="flash" role="status"></p>
+      <section class="warnings" id="warnings" hidden aria-labelledby="warn-h">
+        <h2 id="warn-h">Check before approving</h2>
+        <ul id="warning-list"></ul>
+      </section>
+      <div class="tabs" role="tablist" aria-label="Approval details">
+        <button role="tab" id="tab-quote" aria-controls="panel-quote" aria-selected="true">Quote</button>
+        <button role="tab" id="tab-summary" aria-controls="panel-summary" aria-selected="false" tabindex="-1">AI summary</button>
+        <button role="tab" id="tab-history" aria-controls="panel-history" aria-selected="false" tabindex="-1">History</button>
+      </div>
+      <section class="panel" role="tabpanel" id="panel-quote" aria-labelledby="tab-quote"></section>
+      <section class="panel summary" role="tabpanel" id="panel-summary" aria-labelledby="tab-summary" hidden></section>
+      <section class="panel" role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden></section>
+      <div class="actions" id="actions"></div>
+    </div>
+    <script type="module" src="/src/approval.ts"></script>
+  </body>
+</html>
