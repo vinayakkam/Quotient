@@ -136,16 +136,51 @@ fn bps(percent: f64) -> Result<i64, String> {
     Ok((percent * 100.0).round() as i64)
 }
 
+/// The SKU for a row that has none: made from category and name, then `-2`, `-3`... when
+/// that SKU already belongs to a product with another name. Cut to 40 characters, long
+/// names can share a SKU ("... White 20 litre" and "... White 10 litre"), and names
+/// with no ASCII letters make none at all; without this the second row would overwrite
+/// the first product. The same name finds its own product again, so re-importing a file
+/// updates instead of adding copies.
+async fn free_sku(pool: &SqlitePool, category: &str, name: &str) -> Result<String, String> {
+    let base = make_sku(category, name);
+    let wanted = name.trim().to_lowercase();
+    for n in 1..=1000 {
+        let candidate = if n == 1 {
+            base.clone()
+        } else {
+            let suffix = format!("-{n}");
+            let mut stem = base.clone();
+            stem.truncate(40 - suffix.len());
+            format!("{}{suffix}", stem.trim_end_matches('-'))
+        };
+        let owner: Option<(String,)> = crate::db::query_as("SELECT name FROM products WHERE sku = ?")
+            .bind(&candidate)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        match owner {
+            None => return Ok(candidate),
+            Some((existing,)) if existing.trim().to_lowercase() == wanted => return Ok(candidate),
+            Some(_) => continue,
+        }
+    }
+    Err(format!("no free SKU for `{name}`; give it a sku"))
+}
+
 async fn import_product(pool: &SqlitePool, p: &ImportProduct) -> Result<(Action, String), String> {
-    let sku = p
-        .sku
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_ascii_uppercase)
-        .unwrap_or_else(|| make_sku(&p.category, &p.name));
+    let sku = match p.sku.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(given) => given.to_ascii_uppercase(),
+        None => free_sku(pool, &p.category, &p.name).await?,
+    };
     let price_paise = paise(p.price)?;
     let gst_rate_bps = bps(p.gst)?;
+    // Checked before any write: an update must not land when the stock count then fails.
+    if let Some(n) = p.stock
+        && !(0..=inventory::MAX_QTY).contains(&n)
+    {
+        return Err(format!("stock must be between 0 and {}", inventory::MAX_QTY));
+    }
     let existing: Option<(i64, i64)> = crate::db::query_as("SELECT id, stock_qty FROM products WHERE sku = ?")
         .bind(&sku)
         .fetch_optional(pool)
@@ -345,5 +380,41 @@ mod tests {
         assert_eq!(make_sku("pipes", "PVC Pipe 3 inch, 3 m, white"), "PIP-PVC-PIPE-3-INCH-3-M-WHITE");
         assert_eq!(make_sku("", "Tap"), "ITM-TAP");
         assert!(make_sku("x", &"long word ".repeat(20)).len() <= 40);
+    }
+
+    #[tokio::test]
+    async fn generated_skus_never_overwrite_a_different_product() {
+        let db = pool("collide").await;
+        let file: ImportFile = serde_json::from_value(json!({
+            "products": [
+                // Same first 40 characters of SKU: only the pack size differs at the end.
+                { "name": "Asian Paints Apex Exterior Emulsion White 20 litre", "price": 5000, "category": "paint" },
+                { "name": "Asian Paints Apex Exterior Emulsion White 10 litre", "price": 2600, "category": "paint" },
+                // Names with no ASCII letters make no words for the SKU.
+                { "name": "सीमेंट", "price": 400, "category": "building" },
+                { "name": "रेत", "price": 50, "category": "building" }
+            ]
+        }))
+        .unwrap();
+        let r = import(&db, &file).await.unwrap();
+        assert_eq!(r.count(&Action::Created), 4, "{r:?}");
+        let skus: std::collections::HashSet<_> = r.products.iter().map(|p| p.sku.clone().unwrap()).collect();
+        assert_eq!(skus.len(), 4, "{skus:?}");
+        // The same file again finds each product again instead of adding copies.
+        let again = import(&db, &file).await.unwrap();
+        assert_eq!((again.count(&Action::Created), again.count(&Action::Unchanged)), (0, 4), "{again:?}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_row_changes_nothing() {
+        let db = pool("atomic-row").await;
+        let before = inventory::get_product(&db, 1).await.unwrap().unwrap();
+        let file: ImportFile = serde_json::from_value(json!({
+            "products": [{ "name": "Renamed", "sku": before.sku, "price": 1, "stock": -3, "category": "pipes" }]
+        }))
+        .unwrap();
+        let r = import(&db, &file).await.unwrap();
+        assert_eq!(r.products[0].action, Action::Failed);
+        assert_eq!(inventory::get_product(&db, 1).await.unwrap().unwrap(), before);
     }
 }
