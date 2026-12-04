@@ -1,4 +1,15 @@
-use axum::{Router, routing::get};
+use axum::{
+    Json, Router,
+    extract::{Path, State, rejection::JsonRejection},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use quotient_core::{
+    SqlitePool,
+    approval::{self, Approval, ApprovalError, Decision},
+};
+use serde_json::json;
 
 #[tokio::main]
 async fn main() {
@@ -16,13 +27,146 @@ async fn main() {
         tracing::info!("seeded empty database with demo data");
     }
 
-    let app = Router::new()
-        .route("/api/health", get(|| async { "ok" }))
-        .with_state(db);
-
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .unwrap_or_else(|e| panic!("cannot bind {addr}: {e}"));
     tracing::info!("listening on {addr}");
-    axum::serve(listener, app).await.expect("server error");
+    axum::serve(listener, app(db)).await.expect("server error");
+}
+
+fn app(db: SqlitePool) -> Router {
+    Router::new()
+        .route("/api/health", get(|| async { "ok" }))
+        .route("/api/approvals", get(list_pending))
+        .route("/api/approvals/{id}", get(get_approval))
+        .route("/api/approvals/{id}/decision", post(decide))
+        .with_state(db)
+}
+
+/// JSON error body `{"error": "..."}` with a status code.
+struct ApiError(StatusCode, String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
+}
+
+impl From<quotient_core::DbError> for ApiError {
+    fn from(e: quotient_core::DbError) -> Self {
+        tracing::error!("database error: {e}");
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "database error".into())
+    }
+}
+
+impl From<ApprovalError> for ApiError {
+    fn from(e: ApprovalError) -> Self {
+        let code = match &e {
+            ApprovalError::NotFound(_) => StatusCode::NOT_FOUND,
+            ApprovalError::AlreadyDecided { .. } => StatusCode::CONFLICT,
+            ApprovalError::Invalid(_) => StatusCode::BAD_REQUEST,
+            ApprovalError::Db(_) => {
+                tracing::error!("database error: {e}");
+                return ApiError(StatusCode::INTERNAL_SERVER_ERROR, "database error".into());
+            }
+        };
+        ApiError(code, e.to_string())
+    }
+}
+
+async fn list_pending(State(db): State<SqlitePool>) -> Result<Json<Vec<Approval>>, ApiError> {
+    Ok(Json(approval::list_pending(&db).await?))
+}
+
+async fn get_approval(
+    State(db): State<SqlitePool>,
+    Path(id): Path<i64>,
+) -> Result<Json<Approval>, ApiError> {
+    approval::get_approval(&db, id)
+        .await?
+        .map(Json)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("approval {id} not found")))
+}
+
+/// Body: `{"decision": "approve", "note"?}`, `{"decision": "edit", "payload": {...}, "note"?}`
+/// or `{"decision": "reject", "reason": "..."}`.
+async fn decide(
+    State(db): State<SqlitePool>,
+    Path(id): Path<i64>,
+    body: Result<Json<Decision>, JsonRejection>,
+) -> Result<Json<Approval>, ApiError> {
+    // Bad body gets the same JSON error shape as every other failure.
+    let Json(decision) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
+    Ok(Json(approval::decide(&db, id, decision).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+    use axum::http::Request;
+    use quotient_core::approval::{ActionType, request_approval};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn approvals_api_round_trip() {
+        let path = std::env::temp_dir().join(format!("quotient-api-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = quotient_core::connect(&format!("sqlite://{}", path.display())).await.unwrap();
+        let a = request_approval(&db, ActionType::SendQuote, &json!({"quote_id": 1})).await.unwrap();
+        let b = request_approval(&db, ActionType::Discount, &json!({"pct": 10})).await.unwrap();
+        let app = app(db);
+
+        let (s, list) = call(&app, "GET", "/api/approvals", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(list.as_array().unwrap().len(), 2);
+
+        let uri = format!("/api/approvals/{}/decision", a.id);
+        let (s, body) = call(&app, "POST", &uri, Some(json!({"decision": "approve"}))).await;
+        assert_eq!((s, body["status"].as_str()), (StatusCode::OK, Some("approved")));
+        // Second decision on the same approval conflicts.
+        let (s, body) = call(&app, "POST", &uri, Some(json!({"decision": "reject", "reason": "x"}))).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        assert!(body["error"].as_str().unwrap().contains("already approved"));
+
+        let uri = format!("/api/approvals/{}/decision", b.id);
+        let (s, _) = call(&app, "POST", &uri, Some(json!({"decision": "reject", "reason": ""}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, body) = call(
+            &app,
+            "POST",
+            &uri,
+            Some(json!({"decision": "edit", "payload": {"pct": 5}, "note": "max 5%"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!((body["status"].clone(), body["payload"].clone()), (json!("edited"), json!({"pct": 5})));
+
+        let (s, list) = call(&app, "GET", "/api/approvals", None).await;
+        assert_eq!((s, list), (StatusCode::OK, json!([])));
+        let (s, body) = call(&app, "GET", &format!("/api/approvals/{}", b.id), None).await;
+        assert_eq!((s, body["owner_note"].clone()), (StatusCode::OK, json!("max 5%")));
+        let (s, _) = call(&app, "GET", "/api/approvals/999", None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (s, _) = call(&app, "POST", "/api/approvals/999/decision", Some(json!({"decision": "approve"}))).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        // Unknown decision kind: 400 with the usual JSON error body.
+        let (s, body) = call(&app, "POST", &uri, Some(json!({"decision": "maybe"}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(body["error"].is_string());
+    }
 }
