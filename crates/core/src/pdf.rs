@@ -99,12 +99,12 @@ pub async fn quote_pdf(
 }
 
 /// 123456 paise -> "1234.56".
-fn rupees(paise: i64) -> String {
+pub(crate) fn rupees(paise: i64) -> String {
     format!("{}.{:02}", paise / 100, (paise % 100).abs())
 }
 
 /// 1800 bps -> "18", 25 bps -> "0.25".
-fn percent(bps: i64) -> String {
+pub(crate) fn percent(bps: i64) -> String {
     if bps % 100 == 0 {
         (bps / 100).to_string()
     } else {
@@ -130,7 +130,7 @@ fn pdf_string(s: &str) -> String {
 }
 
 /// Lay `lines` out on A4 pages and serialize a PDF with a correct xref table.
-fn render(lines: &[String]) -> Vec<u8> {
+pub(crate) fn render(lines: &[String]) -> Vec<u8> {
     let pages: Vec<&[String]> = lines.chunks(LINES_PER_PAGE).collect();
     // Objects: 1 catalog, 2 pages, 3 font, then (page, content) pairs.
     let page_ids: Vec<usize> = (0..pages.len()).map(|i| 4 + 2 * i).collect();
