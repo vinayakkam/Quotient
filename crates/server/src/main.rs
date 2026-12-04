@@ -21,6 +21,7 @@ mod chat;
 mod e2e;
 mod enquiries;
 mod settings_api;
+mod whatsapp;
 mod scheduler;
 
 #[tokio::main]
@@ -65,6 +66,7 @@ fn router(db: SqlitePool, llm: Option<quotient_agent::Client>) -> Router {
         .merge(payment_router(db.clone(), None))
         .merge(settings_api::router(db.clone()))
         .merge(enquiries::router(db.clone(), llm.clone()))
+        .merge(whatsapp::router(db.clone(), llm.clone()))
         .merge(chat::router(db, llm))
 }
 
@@ -251,10 +253,20 @@ async fn decide(
     // Carry the decision through: approve sends the quote to the customer, edit re-plans it,
     // reject closes the enquiry. The decision is already saved, so a failure here is
     // logged, not returned; `quotient-cli --resume` can retry it.
-    if decided.action_type == "send_quote"
-        && let Err(e) = quotient_agent::on_decision(&db, id, settings::payee(&db).await?.as_ref()).await
-    {
-        tracing::warn!("approval {id}: follow-up after decision failed: {e}");
+    if decided.action_type == "send_quote" {
+        match quotient_agent::on_decision(&db, id, settings::payee(&db).await?.as_ref()).await {
+            // The quote is in the customer's chat; also push it to their WhatsApp if
+            // Twilio is configured.
+            Ok((_, Some(msg))) => {
+                let text = match &msg.upi_url {
+                    Some(upi) => format!("{}\n{upi}", msg.text),
+                    None => msg.text.clone(),
+                };
+                whatsapp::send(&db, msg.customer_id, &text).await;
+            }
+            Ok((_, None)) => {}
+            Err(e) => tracing::warn!("approval {id}: follow-up after decision failed: {e}"),
+        }
     }
     // An approved or edited payment reminder goes to the customer's chat.
     if decided.action_type == "reminder"
