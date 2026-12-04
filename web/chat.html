@@ -3,6 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- The customer link token is in the URL: never send it to other sites. -->
+    <meta name="referrer" content="no-referrer" />
     <title>Quotient chat</title>
     <style>
       body { max-width: 640px; }
@@ -30,7 +32,9 @@
       <select id="customer"></select>
       <span>or phone</span>
       <input id="phone" type="tel" placeholder="+91 90000 00000" />
+      <button type="button" id="share" title="A new link replaces the customer's old one">Customer link</button>
     </div>
+    <p id="share-out" class="meta" hidden></p>
     <div id="thread" aria-live="polite"></div>
     <form class="send">
       <input id="message" autocomplete="off" placeholder="Type or speak, e.g. Need 20 PVC pipe half inch" />
