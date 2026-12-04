@@ -80,10 +80,11 @@ Every agent action and owner decision is written to `audit_log`.
 
 - **Backend:** Rust, axum, tokio, SQLite (`crates/server`, `crates/core`).
 - **Agent:** Groq chat completions tool-calling loop over HTTP (`crates/agent`).
-- **Channel:** simulated chat endpoint first; Twilio WhatsApp sandbox as stretch.
+- **Channel:** simulated chat page and WhatsApp through Twilio (`docs/whatsapp.md`).
+- **Hosting:** web on Vercel, `/api` rewritten to the Rust server; installable as a web app on phones.
 - **Documents:** PDF quote generation; UPI deep link + QR code.
 - **Scheduler:** tokio background task for follow-ups (demo delay in minutes).
-- **UI:** TypeScript + Vite (`web/`), minimal pages (chat simulator, approval queue, orders, audit log). Styling only after the core loop works.
+- **UI:** TypeScript + Vite (`web/`), minimal pages (chat simulator, approval queue, orders, audit log). Styling only after the core loop works. UI series design: `docs/ui.md`.
 
 ## 8. Priorities
 

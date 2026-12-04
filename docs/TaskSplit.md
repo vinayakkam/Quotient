@@ -6,6 +6,7 @@
 Rules:
 - Every task has its own branch. Create it from the latest `main` only when you start the task. When the task is done, push the branch and open a pull request into `main`. Never merge locally. Pull `main` often and rebase your branch on it.
 - Do tasks in ID order. Functionality first; UI tasks come last.
+- UI series (P1/T18–T32, P2/T16–T30): follow `docs/ui.md` and its mockup. Monochrome, light and dark, phone first.
 - Tasks marked *stretch* are done only if time remains.
 
 ## P1 — Vinayak Kamath
@@ -29,6 +30,21 @@ Rules:
 | P1/T15 | *Stretch:* WhatsApp sandbox and voice input | `p1/t15-whatsapp-voice` | P1/T10 |
 | P1/T16 | Settings panel: Groq key and model, shop UPI id and name, saved in the DB without editing `.env` (local machine only) | `p1/t16-settings-panel` | P1/T10, P2/T9 |
 | P1/T17 | Fixes from the demo run: competing-order warning, tell the customer what an owner edit changed, safe substitutes only, honest out-of-stock reply | `p1/t17-demo-fixes` | P1/T16 |
+| P1/T18 | UI plan: mockup and visual rules in `docs/ui.md`, UI series in this file | `p1/t18-ui-plan` | — |
+| P1/T19 | GSTIN: shop GSTIN in settings, optional customer GSTIN, checksum validation, both on the quote PDF and message | `p1/t19-gstin` | P1/T18 |
+| P1/T20 | WhatsApp setup: connection check endpoint, webhook URL shown in settings, step-by-step guide `docs/whatsapp.md` | `p1/t20-whatsapp-setup` | P1/T19 |
+| P1/T21 | Settings page in sections (Shop and GST, AI model, Payments, WhatsApp) with a status line per section | `p1/t21-settings-sections` | P1/T20 |
+| P1/T22 | Design tokens and components: monochrome light and dark theme, buttons, inputs, cards, badges, tables, tabs | `p1/t22-design-tokens` | P1/T18 |
+| P1/T23 | App shell: sidebar on desktop, bottom tab bar on phones, top bar with search slot, notifications slot, theme toggle | `p1/t23-app-shell` | P1/T22 |
+| P1/T24 | Customer links: per-customer token allowing only that customer's chat, create and revoke from the owner side | `p1/t24-customer-links` | P1/T18 |
+| P1/T25 | Installable web apps (PWA): owner and customer manifests, icons, service worker caching the app shell only | `p1/t25-pwa` | P1/T23, P1/T24 |
+| P1/T26 | Vercel deployment: `vercel.json` with `/api` rewrite to the Rust server, `docs/deploy.md` | `p1/t26-vercel` | P1/T25 |
+| P1/T27 | Customer chat redesign: phone-first conversation, voice button, typing state | `p1/t27-chat-redesign` | P1/T23 |
+| P1/T28 | Quote card in chat: line summary, total, PDF download, Pay now (UPI) and QR | `p1/t28-quote-card` | P1/T27 |
+| P1/T29 | Approval detail: Quote, AI summary and History tabs; warnings banner; Reject, Edit, Approve | `p1/t29-approval-detail` | P1/T23 |
+| P1/T30 | Edit quote screen: qty and unit price per line, remove line, live totals, owner note | `p1/t30-edit-quote` | P1/T29 |
+| P1/T31 | Notifications: pending count in the top bar and tab bar, browser notification on a new approval | `p1/t31-notifications` | P1/T29 |
+| P1/T32 | Accessibility and states pass: loading, empty and error states, keyboard, focus, contrast on every page | `p1/t32-a11y-pass` | all P1 UI tasks |
 
 ## P2 — Kashish R Shetty
 
@@ -49,6 +65,21 @@ Rules:
 | P2/T13 | End-to-end run of all 5 demo scenarios through the API | `p2/t13-e2e-scenarios` | all tasks above except UI |
 | P2/T14 | Minimal owner pages: approval queue, orders, audit log, metrics | `p2/t14-owner-ui` | P2/T5, P2/T12 |
 | P2/T15 | *Stretch:* UI polish | `p2/t15-ui-polish` | P1/T14, P2/T14 |
+| P2/T16 | Dashboard API: enquiries, quotes sent, orders paid, time saved, each with change since yesterday | `p2/t16-dashboard-api` | P1/T18 |
+| P2/T17 | Activity feed API from the audit log, and one search API across enquiries, orders, customers and products | `p2/t17-activity-search-api` | P2/T16 |
+| P2/T18 | Dashboard page: KPI cards, pending approvals, chat preview, shop activity | `p2/t18-dashboard-page` | P1/T23, P2/T16, P2/T17 |
+| P2/T19 | Approvals list page with age and customer, opens P1's approval detail | `p2/t19-approvals-page` | P1/T23 |
+| P2/T20 | Enquiries page: list, status filter, detail, retry for failed ones | `p2/t20-enquiries-page` | P1/T23 |
+| P2/T21 | Orders page: All / Unpaid / Paid, mark paid, send reminder, payment link | `p2/t21-orders-page` | P1/T23 |
+| P2/T22 | Customers page: list, history per customer, GSTIN field, customer link button | `p2/t22-customers-page` | P1/T19, P1/T24 |
+| P2/T23 | Catalog page and API: products, price and stock edit, low-stock marker, HSN code | `p2/t23-catalog-page` | P1/T23 |
+| P2/T24 | Metrics page: time saved, counts, revenue, monochrome charts | `p2/t24-metrics-page` | P1/T23 |
+| P2/T25 | Audit log page: filter by actor and action, timeline view | `p2/t25-audit-page` | P1/T23 |
+| P2/T26 | Global search in the top bar using the search API | `p2/t26-global-search` | P2/T17, P1/T23 |
+| P2/T27 | New enquiry dialog: owner types a phone or walk-in enquiry for a customer | `p2/t27-new-enquiry` | P1/T23 |
+| P2/T28 | Tax invoice PDF on payment: GSTIN, HSN, CGST and SGST or IGST split by place of supply | `p2/t28-tax-invoice` | P1/T19, P2/T23 |
+| P2/T29 | Owner app offline view: last loaded dashboard and orders readable without network, clearly marked stale | `p2/t29-offline-view` | P1/T25 |
+| P2/T30 | End-to-end UI run of the 5 demo scenarios on a phone and a laptop through Vercel; fix list | `p2/t30-ui-e2e` | all UI tasks |
 
 ## Both — no branch
 
