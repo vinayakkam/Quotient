@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 
 use crate::client::{self, Client};
 
+/// Extra attempts after a Groq `tool_use_failed` error.
+const TOOL_RETRIES: u32 = 2;
+
 type ToolFuture = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
 type Handler = Arc<dyn Fn(Value) -> ToolFuture + Send + Sync>;
 
@@ -88,6 +91,23 @@ impl Agent {
         }
     }
 
+    /// Groq answers 400 `tool_use_failed` when the model writes a malformed tool call.
+    /// That is the model's mistake, not the request's, so the same call is retried.
+    async fn chat_with_tool_retry(&self, body: &Value) -> Result<Value, client::Error> {
+        let mut attempts = 0;
+        loop {
+            match self.client.chat(body.clone()).await {
+                Err(client::Error::Api {
+                    status: 400,
+                    body: err,
+                }) if err.contains("tool_use_failed") && attempts < TOOL_RETRIES => {
+                    attempts += 1;
+                }
+                other => return other,
+            }
+        }
+    }
+
     /// Start a conversation with one user message.
     pub async fn run(&self, user: &str) -> Result<Run, AgentError> {
         let messages = vec![
@@ -111,7 +131,7 @@ impl Agent {
                 body["tools"] = json!(specs);
                 body["tool_choice"] = json!("auto");
             }
-            let resp = self.client.chat(body).await?;
+            let resp = self.chat_with_tool_retry(&body).await?;
             let msg = resp
                 .pointer("/choices/0/message")
                 .cloned()
@@ -268,5 +288,42 @@ mod tests {
             agent.run("loop").await,
             Err(AgentError::TooManySteps(3))
         ));
+    }
+
+    #[tokio::test]
+    async fn malformed_tool_call_from_groq_is_retried() {
+        use crate::test_util::status;
+        let (seen, client) = mock(vec![
+            status(400, "tool_use_failed"),
+            tool_call("c1", "add", r#"{"a":1,"b":2}"#),
+            answer("3"),
+        ])
+        .await;
+        let run = Agent::new(client, "sys", vec![add_tool()])
+            .run("1+2?")
+            .await
+            .unwrap();
+        assert_eq!(run.reply, "3");
+        assert_eq!(seen.lock().unwrap().len(), 3);
+
+        // Gives up after the retries; other 400s are not retried.
+        let (seen, client) = mock(vec![status(400, "tool_use_failed")]).await;
+        let err = Agent::new(client, "sys", vec![add_tool()])
+            .run("x")
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            AgentError::Client(client::Error::Api { status: 400, .. })
+        ));
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        let (seen, client) = mock(vec![status(400, "invalid_request_error")]).await;
+        assert!(
+            Agent::new(client, "sys", vec![add_tool()])
+                .run("x")
+                .await
+                .is_err()
+        );
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 }
