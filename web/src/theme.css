@@ -256,3 +256,9 @@ tbody tr:hover td { background: var(--surface); }
 @media (max-width: 640px) {
   input, select, textarea, button { min-height: 44px; font-size: 16px; }
 }
+
+/* Offline view (offline.ts): last loaded data, clearly marked, with actions off. */
+.stale-banner { border: var(--edge) solid var(--text); border-radius: var(--radius); background: var(--surface); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4); box-shadow: 3px 3px 0 var(--shadow); }
+.is-stale #content button:not([role="tab"]),
+.is-stale #content a.button { pointer-events: none; opacity: 0.45; }
+.is-stale #kpis > *, .is-stale #content .order { border-style: dashed; }
