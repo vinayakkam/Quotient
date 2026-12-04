@@ -33,6 +33,11 @@ impl Tool {
         }
     }
 
+    /// Run the handler directly (tests, CLI).
+    pub async fn call(&self, args: Value) -> Result<Value, String> {
+        (self.handler)(args).await
+    }
+
     fn spec(&self) -> Value {
         json!({
             "type": "function",
@@ -146,7 +151,7 @@ impl Agent {
                     ),
                     Ok(args) => {
                         let result = match self.tools.get(name) {
-                            Some(tool) => (tool.handler)(args.clone()).await,
+                            Some(tool) => tool.call(args.clone()).await,
                             None => Err(format!("unknown tool `{name}`")),
                         };
                         (args, result)
