@@ -167,39 +167,11 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::Mutex, time::Duration};
-
-    use axum::{Json, Router, routing::post};
-
-    /// Mock API returning scripted responses in order; records every request body.
-    async fn mock(responses: Vec<Value>) -> (Arc<Mutex<Vec<Value>>>, Client) {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let s = seen.clone();
-        let app = Router::new().route(
-            "/chat/completions",
-            post(move |Json(body): Json<Value>| {
-                let mut seen = s.lock().unwrap();
-                let reply = responses[seen.len().min(responses.len() - 1)].clone();
-                seen.push(body);
-                async move { Json(reply) }
-            }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client = Client::new("k".into(), Duration::from_secs(5))
-            .unwrap()
-            .with_base_url(url);
-        (seen, client)
-    }
+    use crate::test_util::{answer, mock_chat as mock};
 
     fn tool_call(id: &str, name: &str, args: &str) -> Value {
         json!({ "choices": [{ "message": { "role": "assistant", "content": null, "reasoning": "x",
             "tool_calls": [{ "id": id, "type": "function", "function": { "name": name, "arguments": args } }] } }] })
-    }
-
-    fn answer(text: &str) -> Value {
-        json!({ "choices": [{ "message": { "role": "assistant", "content": text } }] })
     }
 
     fn add_tool() -> Tool {
