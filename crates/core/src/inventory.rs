@@ -14,7 +14,7 @@ use crate::audit::{self, Actor};
 use crate::catalog::Product;
 
 const MAX_PRICE_PAISE: i64 = 10_000_000_000; // Rs 10 crore per unit
-const MAX_QTY: i64 = 1_000_000;
+pub(crate) const MAX_QTY: i64 = 1_000_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum InventoryError {
