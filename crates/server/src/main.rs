@@ -1,6 +1,6 @@
 use axum::{
     Json, Router,
-    extract::{Path, State, rejection::JsonRejection},
+    extract::{Path, Query, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -8,6 +8,7 @@ use axum::{
 use quotient_core::{
     SqlitePool,
     approval::{self, Approval, ApprovalError, Decision},
+    audit::{self, AuditEntry},
     order::OrderError,
 };
 use serde_json::json;
@@ -41,6 +42,7 @@ fn app(db: SqlitePool) -> Router {
         .route("/api/approvals", get(list_pending))
         .route("/api/approvals/{id}", get(get_approval))
         .route("/api/approvals/{id}/decision", post(decide))
+        .route("/api/audit", get(audit_log))
         .with_state(db)
 }
 
@@ -88,6 +90,20 @@ async fn get_approval(
         .await?
         .map(Json)
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("approval {id} not found")))
+}
+
+#[derive(serde::Deserialize)]
+struct AuditQuery {
+    limit: Option<i64>,
+}
+
+/// Newest first. `?limit=` defaults to 100, capped at 500.
+async fn audit_log(
+    State(db): State<SqlitePool>,
+    Query(q): Query<AuditQuery>,
+) -> Result<Json<Vec<AuditEntry>>, ApiError> {
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    Ok(Json(audit::list(&db, limit).await?))
 }
 
 /// Body: `{"decision": "approve", "note"?}`, `{"decision": "edit", "payload": {...}, "note"?}`
@@ -181,6 +197,11 @@ mod tests {
         assert_eq!(s, StatusCode::NOT_FOUND);
         let (s, _) = call(&app, "POST", "/api/approvals/999/decision", Some(json!({"decision": "approve"}))).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
+        let (s, log) = call(&app, "GET", "/api/audit?limit=2", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(log.as_array().unwrap().len(), 2);
+        assert_eq!(log[0]["actor"], json!("owner"));
+
         // Unknown decision kind: 400 with the usual JSON error body.
         let (s, body) = call(&app, "POST", &uri, Some(json!({"decision": "maybe"}))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);

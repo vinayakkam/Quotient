@@ -2,10 +2,11 @@
 //! approves, edits or rejects it, and the agent reads the decision back.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::sqlite::SqlitePool;
 
 use crate::DbError;
+use crate::audit::{self, Actor};
 use crate::order::{self, OrderError};
 
 /// Actions that always need the owner. Matches the CHECK in `schema.sql`.
@@ -111,14 +112,18 @@ pub async fn request_approval(
     action_type: ActionType,
     payload: &Value,
 ) -> Result<Approval, DbError> {
+    let mut tx = pool.begin().await?;
     let row: Row = sqlx::query_as(concat!(
         "INSERT INTO approvals (action_type, payload_json) VALUES (?, ?) RETURNING ",
         columns!()
     ))
     .bind(action_type.as_str())
     .bind(payload.to_string())
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await?;
+    let details = json!({ "approval_id": row.id, "action_type": action_type.as_str() });
+    audit::record(&mut *tx, Actor::Agent, "approval.requested", &details).await?;
+    tx.commit().await?;
     Ok(row.into())
 }
 
@@ -147,7 +152,8 @@ pub async fn get_approval(pool: &SqlitePool, id: i64) -> Result<Option<Approval>
 }
 
 /// Record the owner's decision. Only a `pending` approval can be decided, once; the
-/// status check and the update are one statement, so two clicks cannot both win.
+/// whole decision runs in one IMMEDIATE transaction, so two clicks cannot both win.
+/// Every decision is written to the audit log in that transaction.
 /// Approving a `send_quote` also reserves stock and creates the order (`order::reserve_stock`).
 pub async fn decide(
     pool: &SqlitePool,
@@ -172,12 +178,25 @@ pub async fn decide(
         }
     };
 
-    let mut tx = pool.begin().await?;
-    let row: Option<Row> = sqlx::query_as(concat!(
+    // IMMEDIATE takes the write lock now, so the read below and the update cannot
+    // interleave with another decision on the same approval.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let current: Row =
+        sqlx::query_as(concat!("SELECT ", columns!(), " FROM approvals WHERE id = ?"))
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ApprovalError::NotFound(id))?;
+    if current.status != "pending" {
+        return Err(ApprovalError::AlreadyDecided { id, status: current.status });
+    }
+    let before: Approval = current.into();
+
+    let a: Approval = sqlx::query_as::<_, Row>(concat!(
         "UPDATE approvals
          SET status = ?, payload_json = COALESCE(?, payload_json), owner_note = ?,
              decided_at = datetime('now')
-         WHERE id = ? AND status = 'pending'
+         WHERE id = ?
          RETURNING ",
         columns!()
     ))
@@ -185,34 +204,31 @@ pub async fn decide(
     .bind(payload)
     .bind(note)
     .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    .fetch_one(&mut *tx)
+    .await?
+    .into();
 
-    match row {
-        Some(r) => {
-            let a: Approval = r.into();
-            // Approving a quote reserves its stock and opens the order in the same
-            // transaction: if stock is short, nothing changes and it stays pending.
-            if a.status == "approved" && a.action_type == "send_quote" {
-                let quote_id = a.payload["quote_id"]
-                    .as_i64()
-                    .ok_or(ApprovalError::Invalid("send_quote payload has no quote_id"))?;
-                order::reserve_stock(&mut tx, quote_id).await?;
-            }
-            tx.commit().await?;
-            Ok(a)
-        }
-        None => {
-            tx.rollback().await?;
-            match get_approval(pool, id).await? {
-                Some(a) => Err(ApprovalError::AlreadyDecided {
-                    id,
-                    status: a.status,
-                }),
-                None => Err(ApprovalError::NotFound(id)),
-            }
-        }
+    let mut details = json!({
+        "approval_id": id,
+        "action_type": a.action_type,
+        "note": a.owner_note,
+        "payload": a.payload,
+    });
+    if a.status == "edited" {
+        details["payload_before"] = before.payload;
     }
+    // Approving a quote reserves its stock and opens the order in the same
+    // transaction: if stock is short, nothing changes and it stays pending.
+    if a.status == "approved" && a.action_type == "send_quote" {
+        let quote_id = a.payload["quote_id"]
+            .as_i64()
+            .ok_or(ApprovalError::Invalid("send_quote payload has no quote_id"))?;
+        let order = order::reserve_stock(&mut tx, quote_id).await?;
+        details["order_id"] = json!(order.id);
+    }
+    audit::record(&mut *tx, Actor::Owner, &format!("approval.{}", a.status), &details).await?;
+    tx.commit().await?;
+    Ok(a)
 }
 
 #[cfg(test)]
@@ -302,6 +318,26 @@ mod tests {
         );
 
         assert!(list_pending(&pool).await.unwrap().is_empty());
+
+        // Each request and decision is in the audit log; edit keeps the old payload.
+        let mut log = crate::audit::list(&pool, 50).await.unwrap();
+        log.reverse();
+        let actions: Vec<_> = log.iter().map(|e| (e.actor.as_str(), e.action.as_str())).collect();
+        assert_eq!(
+            actions,
+            [
+                ("agent", "approval.requested"),
+                ("agent", "approval.requested"),
+                ("agent", "approval.requested"),
+                ("owner", "approval.approved"),
+                ("owner", "approval.edited"),
+                ("owner", "approval.rejected"),
+            ]
+        );
+        assert!(log[3].details["order_id"].is_i64());
+        assert_eq!(log[4].details["payload_before"], json!({"pct": 10}));
+        assert_eq!(log[4].details["payload"], json!({"pct": 5}));
+        assert_eq!(log[5].details["note"], json!("paid in cash"));
     }
 
     #[tokio::test]
@@ -318,6 +354,9 @@ mod tests {
         ));
         assert_eq!(get_approval(&pool, a.id).await.unwrap().unwrap().status, "pending");
         assert_eq!(crate::catalog::check_stock(&pool, 14).await.unwrap(), Some(10));
+        // The failed approval left no owner entry in the audit log.
+        let log = crate::audit::list(&pool, 50).await.unwrap();
+        assert!(log.iter().all(|e| e.actor != "owner"));
         // The owner can still reject it.
         decide(&pool, a.id, Decision::Reject { reason: "out of stock".into() })
             .await
