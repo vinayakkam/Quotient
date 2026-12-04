@@ -183,6 +183,21 @@ pub async fn quotes_for_enquiry(pool: &SqlitePool, enquiry_id: i64) -> Result<Ve
         .collect())
 }
 
+/// One quote by id.
+pub async fn get_quote(pool: &SqlitePool, id: i64) -> Result<Option<Quote>, DbError> {
+    let row: Option<(i64,)> = sqlx::query_as("SELECT enquiry_id FROM quotes WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    let Some((enquiry_id,)) = row else {
+        return Ok(None);
+    };
+    Ok(quotes_for_enquiry(pool, enquiry_id)
+        .await?
+        .into_iter()
+        .find(|q| q.id == id))
+}
+
 /// Units of `product_id` in other quotes still waiting for the owner (draft or pending
 /// approval). Stock is only reserved on approval, so these compete for the same stock.
 pub async fn pending_demand(

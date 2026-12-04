@@ -12,6 +12,9 @@
 //! GET  /api/c/{token}/quotes/{id}/pdf                  own quotes only
 //! GET  /api/c/{token}/orders/{id}/payment-qr.svg       own orders only
 //! GET  /api/c/{token}/manifest.webmanifest             installable app for this chat
+//! GET  /api/c/{token}/quotes/{id}                      quote card data, once sent
+//!
+//! GET  /api/quotes/{id}   (owner) the same quote card data for any quote
 
 use std::sync::Arc;
 
@@ -27,7 +30,7 @@ use quotient_core::{
     SqlitePool,
     chat::{self, ChatMessage},
     customer::{self, Customer},
-    payment, pdf, settings,
+    order, payment, pdf, quote, settings,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -50,6 +53,8 @@ pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
         .route("/api/c/{token}/quotes/{id}/pdf", get(quote_pdf))
         .route("/api/c/{token}/orders/{id}/payment-qr.svg", get(payment_qr))
         .route("/api/c/{token}/manifest.webmanifest", get(manifest))
+        .route("/api/c/{token}/quotes/{id}", get(customer_quote))
+        .route("/api/quotes/{id}", get(owner_quote))
         .with_state(LinkState {
             db,
             llm,
@@ -182,6 +187,56 @@ async fn payment_qr(
     Ok(([(header::CONTENT_TYPE, "image/svg+xml")], link.qr_svg).into_response())
 }
 
+/// A quote with its order's payment state, for the quote card in the chat.
+async fn quote_card(db: &SqlitePool, id: i64) -> Result<Option<Value>, ApiError> {
+    let Some(q) = quote::get_quote(db, id).await? else {
+        return Ok(None);
+    };
+    let order = order::order_for_quote(db, id).await?;
+    Ok(Some(json!({
+        "id": q.id,
+        "status": q.status,
+        "lines": q.lines.iter().map(|l| json!({
+            "name": l.name,
+            "unit": l.unit,
+            "qty": l.qty,
+            "unit_price_paise": l.unit_price_paise,
+            "gst_rate_bps": l.gst_rate_bps,
+            "amount_paise": l.amount_paise,
+        })).collect::<Vec<_>>(),
+        "subtotal_paise": q.subtotal_paise,
+        "tax_paise": q.tax_paise,
+        "total_paise": q.total_paise,
+        "order": order.map(|o| json!({
+            "id": o.id,
+            "status": o.status,
+            "payment_status": o.payment_status,
+            "paid_at": o.paid_at,
+        })),
+    })))
+}
+
+/// Only quotes already sent to this customer: drafts waiting for the owner stay private.
+async fn customer_quote(
+    State(s): State<LinkState>,
+    Path((token, id)): Path<(String, i64)>,
+) -> Result<Json<Value>, ApiError> {
+    let c = customer_for(&s.db, &token).await?;
+    if customer::of_quote(&s.db, id).await? != Some(c.id)
+        || quote::quote_status(&s.db, id).await?.as_deref() != Some("sent")
+    {
+        return Err(not_found());
+    }
+    Ok(Json(quote_card(&s.db, id).await?.ok_or_else(not_found)?))
+}
+
+async fn owner_quote(State(s): State<LinkState>, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
+    let card = quote_card(&s.db, id).await?;
+    Ok(Json(card.ok_or_else(|| {
+        ApiError(StatusCode::NOT_FOUND, format!("quote {id} not found"))
+    })?))
+}
+
 /// Web app manifest for the customer's chat: installing it opens this customer's chat
 /// directly, on Android and iPhone alike (no shared storage needed).
 async fn manifest(State(s): State<LinkState>, Path(token): Path<String>) -> Result<Response, ApiError> {
@@ -282,6 +337,18 @@ mod tests {
         let (s, b) = call(&app, "GET", pdf_url, None).await;
         assert_eq!(s, StatusCode::OK);
         assert!(b.starts_with(b"%PDF"));
+        // Card data: hidden while the quote is a draft, shown once sent.
+        let card = format!("/api/c/{token}/quotes/{}", own.id);
+        let (s, _) = call(&app, "GET", &card, None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "draft stays private");
+        quote::set_quote_status(&db, own.id, "sent").await.unwrap();
+        let (s, b) = call(&app, "GET", &card, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(json_of(&b)["lines"][0]["qty"], 1);
+        assert_eq!(json_of(&b)["order"], Value::Null);
+        let (s, b) = call(&app, "GET", &format!("/api/quotes/{}", other.id), None).await;
+        assert_eq!((s, json_of(&b)["id"].clone()), (StatusCode::OK, json!(other.id)));
+
         let (s, _) = call(&app, "GET", &format!("/api/c/{token}/quotes/{}/pdf", other.id), None).await;
         assert_eq!(s, StatusCode::NOT_FOUND, "another customer's quote");
 
