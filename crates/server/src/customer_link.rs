@@ -83,7 +83,12 @@ async fn create(State(s): State<LinkState>, Path(id): Path<i64>) -> Result<Json<
     let token = customer::new_link(&s.db, id)
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("customer {id} not found")))?;
-    Ok(Json(json!({ "token": token, "path": format!("/chat.html?c={token}") })))
+    let path = format!("/chat.html?c={token}");
+    // Full link when the public web app address (Vercel) is set; else the page uses its own.
+    let url = settings::lookup(&s.db, settings::PUBLIC_APP_URL, "PUBLIC_APP_URL")
+        .await?
+        .map(|(base, _)| format!("{}{path}", base.trim_end_matches('/')));
+    Ok(Json(json!({ "token": token, "path": path, "url": url })))
 }
 
 async fn revoke(State(s): State<LinkState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
@@ -244,6 +249,13 @@ mod tests {
         assert_eq!(s, StatusCode::OK);
         let token = json_of(&b)["token"].as_str().unwrap().to_owned();
         assert_eq!(json_of(&b)["path"], format!("/chat.html?c={token}"));
+        assert_eq!(json_of(&b)["url"], Value::Null);
+        settings::set_setting(&db, settings::PUBLIC_APP_URL, Some("https://shop.vercel.app/"))
+            .await
+            .unwrap();
+        let (_, b) = call(&app, "POST", "/api/customers/1/link", None).await;
+        let token = json_of(&b)["token"].as_str().unwrap().to_owned();
+        assert_eq!(json_of(&b)["url"], format!("https://shop.vercel.app/chat.html?c={token}"));
 
         // A quote for customer 1 (seed enquiry 1) and one for customer 2 (seed enquiry 2).
         let line = |product_id| quotient_core::quote::LineInput { product_id, qty: 1, unit_price_paise: None };

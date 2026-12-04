@@ -132,6 +132,12 @@ async fn write(
                 format!("`{text}` is not a valid UPI id (name@bank)"),
             ));
         }
+        if *key == settings::PUBLIC_APP_URL && !text.is_empty() && !text.starts_with("https://") {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "the public web app URL must start with https://".into(),
+            ));
+        }
         let text = if *key == settings::SHOP_GSTIN && !text.is_empty() {
             gstin::normalize(text).ok_or_else(|| {
                 ApiError(
