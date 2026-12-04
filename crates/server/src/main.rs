@@ -143,6 +143,7 @@ impl From<PaymentError> for ApiError {
         let code = match &e {
             PaymentError::OrderNotFound(_) => StatusCode::NOT_FOUND,
             PaymentError::AlreadyPaid(_) | PaymentError::Cancelled(_) => StatusCode::CONFLICT,
+            PaymentError::BadReference => StatusCode::BAD_REQUEST,
             // A bad SHOP_UPI_ID is server configuration, not the caller's fault.
             PaymentError::InvalidVpa(_) => StatusCode::SERVICE_UNAVAILABLE,
             PaymentError::Db(_) => {
