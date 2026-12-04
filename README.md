@@ -55,4 +55,12 @@ cargo run -p quotient-agent --bin quotient-cli -- --customer 1 "Need 20 PVC pipe
 3. In the Twilio console set the sandbox "When a message comes in" webhook to `<tunnel URL>/api/whatsapp/webhook` (HTTP POST).
 4. Join the sandbox from your phone and send an order. Replies come back on WhatsApp; approved quotes are pushed there with the UPI link.
 
-Requests without a valid Twilio signature are refused. The quote PDF is not attached on WhatsApp (Twilio would need a public URL for it); it stays in the web chat.
+Requests without a valid Twilio signature are refused. The tunnel reaches every route, but everything except `/api/health` and the webhook refuses tunnelled requests (they carry `X-Forwarded-For`) unless they send the owner token, and settings can only be changed on this machine. The quote PDF is not attached on WhatsApp (Twilio would need a public URL for it); it stays in the web chat.
+
+## Security
+
+- The server listens on `127.0.0.1` and answers only requests made on this machine. Requests relayed by a proxy or tunnel (`Forwarded`, `X-Forwarded-For` and similar headers) do not count as local.
+- To use the owner or chat pages from another device, set `HOST=0.0.0.0`, `OWNER_TOKEN` (at least 16 random characters) and `ALLOWED_HOSTS` (this machine's LAN address); the page asks for the token once. Settings still change only on this machine.
+- Only `Host` values for this machine, the configured public URL and `ALLOWED_HOSTS` are served, which blocks DNS-rebinding attacks from web pages.
+- `/api/health` and the Twilio webhook (checked by Twilio's signature) are the only routes open to everyone.
+- There is no rate limit on `/api/chat`; keep the token private, since each message costs a Groq call.
