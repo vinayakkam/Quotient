@@ -118,3 +118,12 @@ CREATE TABLE IF NOT EXISTS settings (
     value       TEXT NOT NULL,
     updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- One optional photo per product, uploaded by the owner. Kept in the database so the
+-- shop's data stays one file. Only PNG, JPEG and WebP (checked by their first bytes).
+CREATE TABLE IF NOT EXISTS product_images (
+    product_id    INTEGER PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+    content_type  TEXT    NOT NULL CHECK (content_type IN ('image/png', 'image/jpeg', 'image/webp')),
+    bytes         BLOB    NOT NULL,
+    updated_at    TEXT    NOT NULL DEFAULT (datetime('now'))
+);

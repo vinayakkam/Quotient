@@ -144,6 +144,13 @@ th, td { text-align: left; padding: var(--space-2); border-bottom: 1px solid var
 th { color: var(--muted); font-weight: 600; font-size: 13px; }
 tbody tr:hover td { background: var(--surface); }
 
+/* ---- Product pictures: photo, or a line icon on a quiet tile ---- */
+
+.thumb { display: inline-grid; place-items: center; flex: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); overflow: hidden; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; }
+.product { display: flex; align-items: center; gap: var(--space-3); }
+.product-name { min-width: 0; }
+
 /* ---- Badges: outline by default; `strong` (or legacy `warn`) is filled for states that
    need action; `info` is dashed. The word always carries the meaning. ---- */
 

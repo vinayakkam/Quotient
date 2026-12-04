@@ -45,6 +45,8 @@ Rules:
 | P1/T30 | Edit quote screen: qty and unit price per line, remove line, live totals, owner note | `p1/t30-edit-quote` | P1/T29 |
 | P1/T31 | Notifications: pending count in the top bar and tab bar, browser notification on a new approval | `p1/t31-notifications` | P1/T29 |
 | P1/T32 | Accessibility and states pass: loading, empty and error states, keyboard, focus, contrast on every page | `p1/t32-a11y-pass` | all P1 UI tasks |
+| P1/T33 | Product pictures: generic line icon per item from name and category, owner photo upload (PNG, JPEG, WebP up to 2 MB, shrunk to 800 px) stored in SQLite | `p1/t33-product-images` | P2/T23 |
+| P1/T34 | Visual polish: bolder monochrome look from the mockup (hard offset shadows, display font, icon tiles, KPI cards) | `p1/t34-visual-polish` | P1/T33 |
 
 ## P2 — Kashish R Shetty
 
