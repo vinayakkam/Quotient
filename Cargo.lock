@@ -1211,7 +1211,9 @@ dependencies = [
  "axum",
  "dotenvy",
  "quotient-core",
+ "serde_json",
  "tokio",
+ "tower",
  "tracing",
  "tracing-subscriber",
 ]
