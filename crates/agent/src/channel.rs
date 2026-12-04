@@ -20,6 +20,8 @@ pub const DUPLICATE_TEXT: &str = "We already have this request and your quotatio
 prepared. We will send it here shortly.";
 pub const HANDOFF_TEXT: &str = "Thank you! We have received your request and our team \
 will get back to you shortly.";
+pub const OUT_OF_STOCK_TEXT: &str = "Sorry, these items are out of stock right now. Our team \
+will contact you about availability or a suitable alternative.";
 pub const NO_MATCH_TEXT: &str = "Sorry, we could not find these items in our catalogue. \
 Could you share more details, such as size, type or brand?";
 
@@ -32,6 +34,8 @@ pub enum ChatState {
     AwaitingApproval,
     /// Nothing in the catalogue matched.
     NoMatch,
+    /// The items exist but none could be quoted (out of stock, no safe substitute).
+    OutOfStock,
     /// The assistant failed; the enquiry is `failed` and waits for the owner.
     NeedsOwner,
 }
@@ -114,6 +118,9 @@ pub async fn handle_message(
     let (reply_text, state) = match draft_quote(client, pool, enquiry_id).await {
         Ok(Outcome::Clarify { question }) => (question, ChatState::Clarifying),
         Ok(Outcome::Quoted { .. }) => (ACK_TEXT.to_owned(), ChatState::AwaitingApproval),
+        Ok(Outcome::NoQuote {
+            in_catalogue: true, ..
+        }) => (OUT_OF_STOCK_TEXT.to_owned(), ChatState::OutOfStock),
         Ok(Outcome::NoQuote { .. }) => (NO_MATCH_TEXT.to_owned(), ChatState::NoMatch),
         // The model or Groq failed even after retries: the enquiry is already `failed` and
         // logged; the customer is told a person will follow up instead of getting nothing.
@@ -589,5 +596,28 @@ mod tests {
             actions.contains(&"recovery.handoff".to_owned()),
             "{actions:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn out_of_stock_items_get_an_honest_reply() {
+        let pool = seeded("oos").await;
+        let parsed = r#"{"items":[{"description":"LED bulb 12W","quantity":20,"unit":"pcs"}],"notes":null,"clarification":null}"#;
+        // The agent finds the 12W bulb (0 in stock) and declines the lower-rated 9W.
+        let (_, client) = mock_chat(vec![
+            answer(parsed),
+            call("a", "search_products", json!({ "query": "LED bulb 12W" })),
+            answer("LED Bulb 12W is out of stock and 9W is lower rated, so nothing quoted."),
+        ])
+        .await;
+        let r = handle_message(&client, &pool, 6, "Need 20 LED bulb 12W")
+            .await
+            .unwrap();
+        assert_eq!(r.state, ChatState::OutOfStock);
+        assert_eq!(r.reply.unwrap().text, OUT_OF_STOCK_TEXT);
+        let e = enquiry::get_enquiry(&pool, r.enquiry_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(e.status, "failed", "stays on the owner's follow-up list");
     }
 }

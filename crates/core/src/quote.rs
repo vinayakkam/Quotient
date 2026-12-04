@@ -183,6 +183,29 @@ pub async fn quotes_for_enquiry(pool: &SqlitePool, enquiry_id: i64) -> Result<Ve
         .collect())
 }
 
+/// Units of `product_id` in other quotes still waiting for the owner (draft or pending
+/// approval). Stock is only reserved on approval, so these compete for the same stock.
+pub async fn pending_demand(
+    pool: &SqlitePool,
+    product_id: i64,
+    exclude_quote_id: i64,
+) -> Result<i64, DbError> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT lines_json FROM quotes
+         WHERE status IN ('draft', 'pending_approval') AND id != ?",
+    )
+    .bind(exclude_quote_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .filter_map(|(json,)| serde_json::from_str::<Vec<QuoteLine>>(json).ok())
+        .flatten()
+        .filter(|l| l.product_id == product_id)
+        .map(|l| l.qty)
+        .sum())
+}
+
 /// Current status of a quote, or `None` if it does not exist.
 pub async fn quote_status(pool: &SqlitePool, id: i64) -> Result<Option<String>, DbError> {
     let row: Option<(String,)> = sqlx::query_as("SELECT status FROM quotes WHERE id = ?")
@@ -358,5 +381,18 @@ mod tests {
         let qs = quotes_for_enquiry(&pool, 2).await.unwrap();
         assert_eq!(qs, vec![a, b]);
         assert!(quotes_for_enquiry(&pool, 999).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn pending_demand_counts_other_open_quotes_only() {
+        let pool = seeded("pending-demand").await;
+        let a = create_quote(&pool, 1, &[line(14, 8)]).await.unwrap();
+        let b = create_quote(&pool, 2, &[line(14, 7), line(1, 1)]).await.unwrap();
+        let c = create_quote(&pool, 3, &[line(14, 5)]).await.unwrap();
+        set_quote_status(&pool, a.id, "pending_approval").await.unwrap();
+        set_quote_status(&pool, c.id, "superseded").await.unwrap();
+        assert_eq!(pending_demand(&pool, 14, b.id).await.unwrap(), 8, "a counts, c does not");
+        assert_eq!(pending_demand(&pool, 14, a.id).await.unwrap(), 7, "b is a draft");
+        assert_eq!(pending_demand(&pool, 99, a.id).await.unwrap(), 0);
     }
 }

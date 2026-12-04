@@ -28,6 +28,7 @@ const STATES: Record<string, string> = {
   clarifying: "The shop asked a question.",
   awaiting_approval: "The shop is preparing your quotation.",
   no_match: "The shop could not find these items.",
+  out_of_stock: "These items are out of stock; the shop will contact you.",
   needs_owner: "A person from the shop will reply.",
 };
 const POLL_MS = 3000;
