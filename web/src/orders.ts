@@ -59,6 +59,7 @@ function card(o: Order): HTMLElement {
 
   const actions = el("div", "actions");
   actions.append(link(`/api/quotes/${o.quote_id}/pdf`, `Quote #${o.quote_id} PDF`));
+  if (paid) actions.append(link(`/api/orders/${o.id}/invoice.pdf`, "Tax invoice PDF"));
   if (!paid && o.status !== "cancelled") {
     actions.append(link(`/api/orders/${o.id}/payment-qr.svg`, "UPI QR"));
     const copy = el("button", undefined, "Copy UPI link");
@@ -108,7 +109,7 @@ function card(o: Order): HTMLElement {
         try {
           const body = ref.value.trim() ? { reference: ref.value.trim() } : {};
           await api(`/api/orders/${o.id}/paid`, { method: "POST", body: JSON.stringify(body) });
-          ok(`Order #${o.id} marked paid. Reminders stopped.`);
+          ok(`Order #${o.id} marked paid. Reminders stopped; the tax invoice went to ${o.customer_name}.`);
         } catch (e) {
           fail(`Order #${o.id}: ${(e as Error).message}`);
         }

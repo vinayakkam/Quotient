@@ -19,6 +19,7 @@ pub mod inventory;
 pub mod metrics;
 pub mod order;
 pub mod payment;
+pub mod invoice;
 pub mod pdf;
 pub mod product_image;
 pub mod quote;
