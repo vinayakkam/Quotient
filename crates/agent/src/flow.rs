@@ -6,7 +6,7 @@ use quotient_core::{
     SqlitePool,
     approval::{self, ActionType},
     audit::{self, Actor},
-    enquiry,
+    catalog, enquiry,
     quote::{self, LineInput},
 };
 use serde_json::{Value, json};
@@ -156,6 +156,7 @@ pub async fn draft_quote(
         Some(mut quote) => {
             let quote_id = quote["id"].as_i64().unwrap_or_default();
             quote["status"] = json!("pending_approval");
+            let warnings = owner_warnings(pool, &quote, Some(parsed.items.len())).await?;
             let request = approval::request_approval(
                 pool,
                 ActionType::SendQuote,
@@ -163,7 +164,8 @@ pub async fn draft_quote(
                     "enquiry_id": enquiry_id,
                     "quote_id": quote_id,
                     "quote": quote,
-                    "summary": run.reply,
+                    "summary": with_warnings(&run.reply, &warnings),
+                    "warnings": warnings,
                     "customer_message": quote_message(&quote),
                 }),
             )
@@ -315,6 +317,7 @@ async fn replan(
     };
     let new_quote_id = new_quote["id"].as_i64().unwrap_or(old_quote_id);
     new_quote["status"] = json!("pending_approval");
+    let warnings = owner_warnings(pool, &new_quote, None).await?;
     let request = approval::request_approval(
         pool,
         ActionType::SendQuote,
@@ -322,7 +325,8 @@ async fn replan(
             "enquiry_id": enquiry_id,
             "quote_id": new_quote_id,
             "quote": new_quote,
-            "summary": summary,
+            "summary": with_warnings(&summary, &warnings),
+            "warnings": warnings,
             "customer_message": quote_message(&new_quote),
             "replanned_from": approval_id,
         }),
@@ -344,6 +348,49 @@ async fn replan(
         approval_id: request.id,
         error,
     })
+}
+
+/// Problems the owner should see before approving: lines short of stock (approving would
+/// fail) and requested items missing from the quote (the agent skipped what it could not
+/// match). Checked in code, not left to the model's note.
+async fn owner_warnings(
+    pool: &SqlitePool,
+    quote: &Value,
+    requested_items: Option<usize>,
+) -> Result<Vec<String>, FlowError> {
+    let lines = quote["lines"].as_array().cloned().unwrap_or_default();
+    let mut warnings = Vec::new();
+    for l in &lines {
+        let (Some(id), Some(qty)) = (l["product_id"].as_i64(), l["qty"].as_i64()) else {
+            continue;
+        };
+        let stock = catalog::check_stock(pool, id).await?.unwrap_or(0);
+        if stock < qty {
+            let name = l["name"].as_str().unwrap_or("item");
+            warnings.push(format!(
+                "Only {stock} of {name} in stock, quote has {qty}: reduce the quantity or offer a substitute."
+            ));
+        }
+    }
+    if let Some(asked) = requested_items
+        && lines.len() < asked
+    {
+        warnings.push(format!(
+            "Customer asked for {asked} items but the quote has {} lines: check the note for skipped items.",
+            lines.len()
+        ));
+    }
+    Ok(warnings)
+}
+
+fn with_warnings(summary: &str, warnings: &[String]) -> String {
+    if warnings.is_empty() {
+        return summary.to_owned();
+    }
+    format!(
+        "CHECK BEFORE APPROVING:\n- {}\n\n{summary}",
+        warnings.join("\n- ")
+    )
 }
 
 fn rupees(paise: &Value) -> String {

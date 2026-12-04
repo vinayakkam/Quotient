@@ -76,6 +76,36 @@ pub async fn open_clarifying(
     .await
 }
 
+/// Lowercase and collapse whitespace, so trivial differences still count as the same text.
+fn normalize(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// An enquiry from this customer in the last 24 hours with the same text whose quote is
+/// still open (being drafted, waiting for the owner, or approved but not sent).
+pub async fn find_open_duplicate(
+    pool: &SqlitePool,
+    customer_id: i64,
+    text: &str,
+) -> Result<Option<Enquiry>, DbError> {
+    let open: Vec<Enquiry> = sqlx::query_as(
+        "SELECT e.id, e.customer_id, e.raw_text, e.parsed_json, e.status FROM enquiries e
+         WHERE e.customer_id = ? AND e.created_at >= datetime('now', '-1 day')
+           AND (e.status = 'parsed' OR (e.status = 'quoted' AND EXISTS (
+                SELECT 1 FROM quotes q WHERE q.enquiry_id = e.id
+                  AND q.status IN ('draft', 'pending_approval', 'approved'))))
+         ORDER BY e.id DESC",
+    )
+    .bind(customer_id)
+    .fetch_all(pool)
+    .await?;
+    let wanted = normalize(text);
+    Ok(open.into_iter().find(|e| normalize(&e.raw_text) == wanted))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,5 +159,73 @@ mod tests {
             .unwrap();
         assert_eq!(open_clarifying(&pool, 1).await.unwrap().unwrap().id, vague);
         assert_eq!(open_clarifying(&pool, 2).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn duplicate_only_while_quote_is_open() {
+        let path =
+            std::env::temp_dir().join(format!("quotient-enquiry-dup-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let pool = connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
+        seed(&pool).await.unwrap();
+
+        let id = create_enquiry(&pool, 2, "Need 5 LED bulb 9W")
+            .await
+            .unwrap();
+        // New or clarifying: not a duplicate yet.
+        assert_eq!(
+            find_open_duplicate(&pool, 2, "need 5  LED bulb 9w")
+                .await
+                .unwrap(),
+            None
+        );
+        update_enquiry(&pool, id, "parsed", None).await.unwrap();
+        let dup = find_open_duplicate(&pool, 2, "  need 5  LED bulb 9w ")
+            .await
+            .unwrap();
+        assert_eq!(dup.map(|e| e.id), Some(id));
+        assert_eq!(
+            find_open_duplicate(&pool, 2, "Need 6 LED bulb 9W")
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            find_open_duplicate(&pool, 3, "Need 5 LED bulb 9W")
+                .await
+                .unwrap(),
+            None
+        );
+
+        // Quoted and waiting: duplicate. Sent: a repeat is a new order.
+        let line = crate::quote::LineInput {
+            product_id: 18,
+            qty: 5,
+            unit_price_paise: None,
+        };
+        let q = crate::quote::create_quote(&pool, id, &[line])
+            .await
+            .unwrap();
+        update_enquiry(&pool, id, "quoted", None).await.unwrap();
+        crate::quote::set_quote_status(&pool, q.id, "pending_approval")
+            .await
+            .unwrap();
+        assert!(
+            find_open_duplicate(&pool, 2, "Need 5 LED bulb 9W")
+                .await
+                .unwrap()
+                .is_some()
+        );
+        crate::quote::set_quote_status(&pool, q.id, "sent")
+            .await
+            .unwrap();
+        assert_eq!(
+            find_open_duplicate(&pool, 2, "Need 5 LED bulb 9W")
+                .await
+                .unwrap(),
+            None
+        );
     }
 }

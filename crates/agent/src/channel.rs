@@ -16,6 +16,8 @@ use crate::{Client, FlowError, Outcome, Resumed, draft_quote, resume};
 
 pub const ACK_TEXT: &str =
     "Thank you! We are preparing your quotation and will send it here shortly.";
+pub const DUPLICATE_TEXT: &str = "We already have this request and your quotation is being \
+prepared. We will send it here shortly.";
 pub const NO_MATCH_TEXT: &str = "Sorry, we could not find these items in our catalogue. \
 Could you share more details, such as size, type or brand?";
 
@@ -43,6 +45,10 @@ pub enum ChannelError {
     UnknownCustomer(i64),
     #[error("message is empty")]
     EmptyMessage,
+    #[error("give customer_id or phone")]
+    MissingCustomer,
+    #[error("phone number {0:?} is not valid (8 to 15 digits)")]
+    InvalidPhone(String),
     #[error("quote {0} was already sent")]
     AlreadySent(i64),
     #[error(transparent)]
@@ -67,7 +73,29 @@ pub async fn handle_message(
         .await?
         .ok_or(ChannelError::UnknownCustomer(customer_id))?;
 
-    let raw = match enquiry::open_clarifying(pool, customer_id).await? {
+    let clarifying = enquiry::open_clarifying(pool, customer_id).await?;
+    // Same request again while its quote is still open: point to it instead of quoting twice.
+    if clarifying.is_none()
+        && let Some(dup) = enquiry::find_open_duplicate(pool, customer_id, text).await?
+    {
+        chat::add_message(pool, customer_id, Direction::In, text, Some(dup.id)).await?;
+        let details = json!({ "customer_id": customer_id, "enquiry_id": dup.id, "text": text });
+        audit::record(pool, Actor::Agent, "recovery.duplicate_enquiry", &details).await?;
+        let reply = chat::add_message(
+            pool,
+            customer_id,
+            Direction::Out,
+            DUPLICATE_TEXT,
+            Some(dup.id),
+        )
+        .await?;
+        return Ok(ChatReply {
+            enquiry_id: dup.id,
+            reply: Some(reply),
+            state: ChatState::AwaitingApproval,
+        });
+    }
+    let raw = match clarifying {
         Some(prev) => {
             enquiry::update_enquiry(pool, prev.id, "closed", None).await?;
             format!("{}\nCustomer answer: {text}", prev.raw_text)
@@ -97,6 +125,30 @@ pub async fn handle_message(
         reply: Some(reply),
         state,
     })
+}
+
+/// Who sent a chat message: an existing `customer_id`, or a phone number (WhatsApp style).
+/// An unknown phone number becomes a new customer, named `name` or the number.
+pub async fn resolve_customer(
+    pool: &SqlitePool,
+    customer_id: Option<i64>,
+    phone: Option<&str>,
+    name: Option<&str>,
+) -> Result<i64, ChannelError> {
+    match (customer_id, phone) {
+        (Some(id), _) => Ok(id),
+        (None, Some(phone)) => {
+            let (c, created) = customer::find_or_create_by_phone(pool, phone, name)
+                .await?
+                .ok_or_else(|| ChannelError::InvalidPhone(phone.to_owned()))?;
+            if created {
+                let details = json!({ "customer_id": c.id, "phone": c.phone, "name": c.name });
+                audit::record(pool, Actor::Agent, "customer.created", &details).await?;
+            }
+            Ok(c.id)
+        }
+        (None, None) => Err(ChannelError::MissingCustomer),
+    }
 }
 
 /// Continue after the owner decided on a quote approval: approve sends the quote to the
@@ -381,5 +433,122 @@ mod tests {
         let (resumed, sent) = on_decision(&pool, a, None).await.unwrap();
         assert!(matches!(resumed, Resumed::Rejected { .. }) && sent.is_none());
         assert_eq!(chat::list_messages(&pool, 1).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn repeated_request_is_not_quoted_twice() {
+        let pool = seeded("duplicate").await;
+        let parsed = r#"{"items":[{"description":"LED bulb 9W","quantity":10,"unit":"pcs"}],"notes":null,"clarification":null}"#;
+        let (seen, client) = mock_chat(vec![
+            answer(parsed),
+            call(
+                "a",
+                "create_quote",
+                json!({ "enquiry_id": 7, "lines": [{ "product_id": 18, "qty": 10 }] }),
+            ),
+            answer("Quoted."),
+        ])
+        .await;
+        let first = handle_message(&client, &pool, 5, "Need 10 LED bulb 9W")
+            .await
+            .unwrap();
+        assert_eq!(first.state, ChatState::AwaitingApproval);
+        let calls = seen.lock().unwrap().len();
+
+        let again = handle_message(&client, &pool, 5, "need 10  LED bulb 9w")
+            .await
+            .unwrap();
+        assert_eq!(
+            (again.enquiry_id, again.state),
+            (first.enquiry_id, ChatState::AwaitingApproval)
+        );
+        assert_eq!(again.reply.unwrap().text, DUPLICATE_TEXT);
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            calls,
+            "no model call for a duplicate"
+        );
+        let pending = quotient_core::approval::list_pending(&pool).await.unwrap();
+        assert_eq!(pending.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn owner_is_warned_about_short_stock_and_skipped_items() {
+        let pool = seeded("warnings").await;
+        let parsed = r#"{"items":[{"description":"PVC pipe 1 inch","quantity":5,"unit":"pcs"},{"description":"gold tap","quantity":1,"unit":null}],"notes":null,"clarification":null}"#;
+        // Seed product 3 (PVC Pipe 1 inch) has 0 in stock; the agent skips the gold tap.
+        let (_, client) = mock_chat(vec![
+            answer(parsed),
+            call(
+                "a",
+                "create_quote",
+                json!({ "enquiry_id": 7, "lines": [{ "product_id": 3, "qty": 5 }] }),
+            ),
+            answer("Quoted the pipe; no gold tap in the catalogue."),
+        ])
+        .await;
+        handle_message(&client, &pool, 1, "5 PVC pipe 1 inch and 1 gold tap")
+            .await
+            .unwrap();
+        let a = &quotient_core::approval::list_pending(&pool).await.unwrap()[0];
+        let warnings = a.payload["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(
+            warnings[0]
+                .as_str()
+                .unwrap()
+                .starts_with("Only 0 of PVC Pipe 1 inch")
+        );
+        assert!(
+            warnings[1]
+                .as_str()
+                .unwrap()
+                .contains("asked for 2 items but the quote has 1")
+        );
+        assert!(
+            a.payload["summary"]
+                .as_str()
+                .unwrap()
+                .starts_with("CHECK BEFORE APPROVING")
+        );
+    }
+
+    #[tokio::test]
+    async fn customers_resolved_by_id_or_phone() {
+        let pool = seeded("resolve").await;
+        assert_eq!(
+            resolve_customer(&pool, Some(4), None, None).await.unwrap(),
+            4
+        );
+        // Seed customer 2 has +919820011002.
+        assert_eq!(
+            resolve_customer(&pool, None, Some("+91 98200 11002"), None)
+                .await
+                .unwrap(),
+            2
+        );
+        let new = resolve_customer(&pool, None, Some("+91 90000 12345"), Some("Asha"))
+            .await
+            .unwrap();
+        assert_eq!(
+            customer::get_customer(&pool, new)
+                .await
+                .unwrap()
+                .unwrap()
+                .name,
+            "Asha"
+        );
+        assert_eq!(
+            audit::list(&pool, 1).await.unwrap()[0].action,
+            "customer.created"
+        );
+        assert!(matches!(
+            resolve_customer(&pool, None, Some("12"), None).await,
+            Err(ChannelError::InvalidPhone(_))
+        ));
+        assert!(matches!(
+            resolve_customer(&pool, None, None, None).await,
+            Err(ChannelError::MissingCustomer)
+        ));
     }
 }

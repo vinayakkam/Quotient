@@ -10,7 +10,9 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use quotient_agent::{ChannelError, ChatReply, Client, FlowError, handle_message, llm_client};
+use quotient_agent::{
+    ChannelError, ChatReply, Client, FlowError, handle_message, llm_client, resolve_customer,
+};
 use quotient_core::{
     SqlitePool,
     chat::{self, ChatMessage},
@@ -36,9 +38,12 @@ pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
         .with_state(ChatState { db, llm })
 }
 
+/// `customer_id`, or `phone` (+ optional `name`) for a customer who may be new.
 #[derive(Deserialize)]
 struct Inbound {
-    customer_id: i64,
+    customer_id: Option<i64>,
+    phone: Option<String>,
+    name: Option<String>,
     message: String,
 }
 
@@ -46,7 +51,9 @@ impl From<ChannelError> for ApiError {
     fn from(e: ChannelError) -> Self {
         match e {
             ChannelError::UnknownCustomer(_) => ApiError(StatusCode::NOT_FOUND, e.to_string()),
-            ChannelError::EmptyMessage => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
+            ChannelError::EmptyMessage
+            | ChannelError::MissingCustomer
+            | ChannelError::InvalidPhone(_) => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
             ChannelError::AlreadySent(_) => ApiError(StatusCode::CONFLICT, e.to_string()),
             ChannelError::Db(db) => db.into(),
             ChannelError::Flow(FlowError::Db(db)) => db.into(),
@@ -76,8 +83,10 @@ async fn send(
             )
         })?,
     };
+    let customer_id =
+        resolve_customer(&s.db, m.customer_id, m.phone.as_deref(), m.name.as_deref()).await?;
     Ok(Json(
-        handle_message(&llm, &s.db, m.customer_id, &m.message).await?,
+        handle_message(&llm, &s.db, customer_id, &m.message).await?,
     ))
 }
 
@@ -258,5 +267,33 @@ mod tests {
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0]["text"], "Quotation #1");
         assert_eq!(msgs[0]["pdf_url"], format!("/api/quotes/{}/pdf", q["id"]));
+    }
+
+    #[tokio::test]
+    async fn chat_by_phone_creates_the_customer() {
+        let app = router(db("phone").await, Some(fake_groq().await));
+        let msg = json!({ "phone": "+91 90000 55555", "name": "Asha", "message": "blue pipe" });
+        let (s, r) = call(&app, "POST", "/api/chat", Some(msg)).await;
+        assert_eq!(
+            (s, r["state"].clone()),
+            (StatusCode::OK, json!("clarifying"))
+        );
+        let id = r["reply"]["customer_id"].as_i64().unwrap();
+        assert!(id > 10, "new customer after the 10 seeded ones");
+
+        let again = json!({ "phone": "+919000055555", "message": "half inch" });
+        let (_, r) = call(&app, "POST", "/api/chat", Some(again)).await;
+        assert_eq!(r["reply"]["customer_id"], id);
+
+        let (s, _) = call(
+            &app,
+            "POST",
+            "/api/chat",
+            Some(json!({ "phone": "12", "message": "hi" })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _) = call(&app, "POST", "/api/chat", Some(json!({ "message": "hi" }))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
     }
 }
