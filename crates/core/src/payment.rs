@@ -151,6 +151,32 @@ pub async fn mark_paid(
         .await?;
     let details = json!({ "order_id": order_id, "amount_paise": total, "reference": reference });
     audit::record(&mut *tx, Actor::Owner, "order.paid", &details).await?;
+
+    // Paid: nobody should be chased any more. Close waiting follow-ups and withdraw
+    // reminders still in the approval queue.
+    let followups = sqlx::query(
+        "UPDATE followups SET status = 'cancelled'
+         WHERE order_id = ? AND status IN ('scheduled', 'drafted')",
+    )
+    .bind(order_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let withdrawn: Vec<(i64,)> = sqlx::query_as(
+        "UPDATE approvals
+         SET status = 'rejected', owner_note = 'order paid', decided_at = datetime('now')
+         WHERE action_type = 'reminder' AND status = 'pending'
+           AND json_extract(payload_json, '$.order_id') = ?
+         RETURNING id",
+    )
+    .bind(order_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if followups > 0 || !withdrawn.is_empty() {
+        let ids: Vec<i64> = withdrawn.into_iter().map(|(id,)| id).collect();
+        let details = json!({ "order_id": order_id, "followups": followups, "reminder_approvals": ids });
+        audit::record(&mut *tx, Actor::System, "followup.cancelled", &details).await?;
+    }
     tx.commit().await?;
     Ok(order)
 }
@@ -243,6 +269,31 @@ mod tests {
             create_payment_link(&pool, id, &payee()).await,
             Err(PaymentError::AlreadyPaid(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn mark_paid_cancels_followups_and_pending_reminders() {
+        let (pool, id) = order("pay-mark-fu").await;
+        let drafted = crate::followup::schedule_followup(&pool, id, 0).await.unwrap();
+        let later = crate::followup::schedule_followup(&pool, id, 60).await.unwrap();
+        crate::followup::draft_due(&pool).await.unwrap();
+        let reminder = crate::approval::list_pending(&pool).await.unwrap().remove(0);
+        assert_eq!(reminder.action_type, "reminder");
+
+        mark_paid(&pool, id, None).await.unwrap();
+
+        let states: Vec<_> = crate::followup::list_for_order(&pool, id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.id, f.status))
+            .collect();
+        assert_eq!(states, [(drafted.id, "cancelled".into()), (later.id, "cancelled".into())]);
+        let r = crate::approval::get_approval(&pool, reminder.id).await.unwrap().unwrap();
+        assert_eq!((r.status.as_str(), r.owner_note.as_deref()), ("rejected", Some("order paid")));
+        let log = audit::list(&pool, 1).await.unwrap();
+        assert_eq!(log[0].action, "followup.cancelled");
+        assert_eq!(log[0].details["reminder_approvals"], json!([reminder.id]));
     }
 
     #[tokio::test]
