@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Quotient" />
+    <title>Edit quote</title>
+    <style>
+      .edit { max-width: 760px; }
+      .back { display: inline-flex; align-items: center; gap: 6px; margin-top: var(--space-4); text-decoration: none; color: var(--muted); font-weight: 600; }
+      .back:hover { color: var(--text); }
+      .title-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+      .title-row h1 { margin: var(--space-2) 0; }
+      .lines { display: flex; flex-direction: column; gap: var(--space-2); margin: var(--space-4) 0; padding: 0; list-style: none; }
+      .line { display: grid; grid-template-columns: 1fr 88px 120px 112px 44px; gap: var(--space-2); align-items: center; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); }
+      .line.removed { opacity: 0.45; }
+      .line.removed .name { text-decoration: line-through; }
+      .line .name strong { display: block; }
+      .line input { width: 100%; text-align: right; font-variant-numeric: tabular-nums; }
+      .line .amount { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .line label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 2px; }
+      .line button { width: 44px; height: 44px; padding: 0; }
+      .head { display: grid; grid-template-columns: 1fr 88px 120px 112px 44px; gap: var(--space-2); padding: 0 var(--space-3); font-size: 13px; color: var(--muted); font-weight: 600; }
+      .head span:not(:first-child) { text-align: right; }
+      .line .visually-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+      .totals { display: grid; grid-template-columns: 1fr auto; gap: 4px 24px; max-width: 320px; margin: var(--space-3) 0 0 auto; }
+      .totals dt { color: var(--muted); }
+      .totals dd { margin: 0; }
+      .totals .grand { font-weight: 800; font-size: 18px; color: var(--text); border-top: 1px solid var(--text); padding-top: 6px; margin-top: 4px; }
+      .was { font-size: 13px; color: var(--muted); text-align: right; margin: 4px 0 0; }
+      label.note { display: block; font-weight: 600; margin-top: var(--space-5); }
+      textarea { width: 100%; min-height: 72px; margin-top: 4px; }
+      .hint { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+      .actions { position: sticky; bottom: 0; display: flex; gap: var(--space-2); padding: var(--space-3) 0; margin-top: var(--space-4); background: var(--bg); border-top: 1px solid var(--border); }
+      .actions > * { flex: 1; }
+      #flash:empty { display: none; }
+      @media (max-width: 640px) {
+        .head { display: none; }
+        .line { grid-template-columns: 1fr 1fr 44px; grid-template-areas: "name name remove" "qty price price" "amount amount amount"; }
+        .line .name { grid-area: name; }
+        .line .qty { grid-area: qty; }
+        .line .price { grid-area: price; }
+        .line .amount { grid-area: amount; }
+        .line .remove { grid-area: remove; }
+        .line .visually-label { position: static; width: auto; height: auto; clip: auto; font-size: 12px; color: var(--muted); display: block; margin-bottom: 2px; }
+      }
+      @media (max-width: 768px) {
+        .actions { bottom: calc(68px + env(safe-area-inset-bottom)); }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="edit">
+      <a class="back" id="back" href="/owner.html#approvals-h">← Approval</a>
+      <div class="title-row">
+        <h1 id="title">Edit quote</h1>
+        <span class="badge info">Editing</span>
+      </div>
+      <p class="meta" id="sub"></p>
+      <p id="flash" role="status"></p>
+      <form id="form" novalidate>
+        <div class="head" aria-hidden="true"><span>Product</span><span>Qty</span><span>Unit price (Rs)</span><span>Amount</span><span></span></div>
+        <ul class="lines" id="lines"></ul>
+        <dl class="totals" id="totals"></dl>
+        <p class="was" id="was"></p>
+        <label class="note" for="note">Owner note (private)</label>
+        <textarea id="note" placeholder="e.g. Special price for a regular customer"></textarea>
+        <p class="hint">Only you see this note. The customer is told if an item is reduced or removed.</p>
+        <div class="actions">
+          <a class="button" id="cancel" href="/owner.html#approvals-h">Cancel</a>
+          <button type="submit" class="primary" id="submit">Submit changes</button>
+        </div>
+      </form>
+    </div>
+    <script type="module" src="/src/edit-quote.ts"></script>
+  </body>
+</html>
