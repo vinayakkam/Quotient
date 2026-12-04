@@ -361,12 +361,19 @@ async fn decide(
             Err(e) => tracing::warn!("approval {id}: follow-up after decision failed: {e}"),
         }
     }
-    // An approved or edited payment reminder goes to the customer's chat.
-    if decided.action_type == "reminder"
-        && matches!(decided.status.as_str(), "approved" | "edited")
-        && let Err(e) = followup::send_reminder(&db, id, settings::payee(&db).await?.as_ref()).await
-    {
-        tracing::warn!("approval {id}: sending the reminder failed: {e}");
+    // An approved or edited payment reminder goes to the customer's chat and, when
+    // Twilio is configured, to their WhatsApp with the UPI link.
+    if decided.action_type == "reminder" && matches!(decided.status.as_str(), "approved" | "edited") {
+        match followup::send_reminder(&db, id, settings::payee(&db).await?.as_ref()).await {
+            Ok(msg) => {
+                let text = match &msg.upi_url {
+                    Some(upi) => format!("{}\n{upi}", msg.text),
+                    None => msg.text.clone(),
+                };
+                whatsapp::send(&db, msg.customer_id, &text).await;
+            }
+            Err(e) => tracing::warn!("approval {id}: sending the reminder failed: {e}"),
+        }
     }
     Ok(Json(decided))
 }
