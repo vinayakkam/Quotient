@@ -3,7 +3,7 @@
 //! "ORD-21", "order 21", "Q-9", "ENQ-7" or "#7" also jump to that record by id.
 
 use serde::Serialize;
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 use crate::activity::rupees;
@@ -83,7 +83,7 @@ pub async fn search(pool: &SqlitePool, query: &str, limit: i64) -> Result<Result
     let phone = (digits.len() >= 4).then(|| format!("%{digits}%"));
 
     // Enquiries: by id, enquiry text or customer name.
-    let rows: Vec<(i64, String, String, String)> = sqlx::query_as(
+    let rows: Vec<(i64, String, String, String)> = crate::db::query_as(
         "SELECT e.id, c.name, e.raw_text, e.status FROM enquiries e JOIN customers c ON c.id = e.customer_id
          WHERE e.id = ?1 OR e.raw_text LIKE ?2 ESCAPE '\\' OR c.name LIKE ?2 ESCAPE '\\'
          ORDER BY (e.id = ?1) DESC, e.id DESC LIMIT ?3",
@@ -104,7 +104,7 @@ pub async fn search(pool: &SqlitePool, query: &str, limit: i64) -> Result<Result
         .collect();
 
     // Orders: by order id, quote id ("Q-9" finds its order) or customer name.
-    let rows: Vec<(i64, i64, String, i64, String, String)> = sqlx::query_as(
+    let rows: Vec<(i64, i64, String, i64, String, String)> = crate::db::query_as(
         "SELECT o.id, q.id, c.name, q.total_paise, o.status, o.payment_status
          FROM orders o JOIN quotes q ON q.id = o.quote_id
          JOIN enquiries e ON e.id = q.enquiry_id JOIN customers c ON c.id = e.customer_id
@@ -128,7 +128,7 @@ pub async fn search(pool: &SqlitePool, query: &str, limit: i64) -> Result<Result
         .collect();
 
     // Customers: by id, name, phone digits or GSTIN. The customer link token is never read.
-    let rows: Vec<(i64, String, Option<String>, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(i64, String, Option<String>, Option<String>)> = crate::db::query_as(
         "SELECT id, name, phone, gstin FROM customers
          WHERE id = ?1 OR name LIKE ?2 ESCAPE '\\' OR gstin LIKE ?2 ESCAPE '\\'
             OR replace(replace(replace(phone, '+', ''), ' ', ''), '-', '') LIKE ?3
@@ -151,7 +151,7 @@ pub async fn search(pool: &SqlitePool, query: &str, limit: i64) -> Result<Result
         .collect();
 
     // Products: by id, name, SKU or HSN.
-    let rows: Vec<(i64, String, String, i64, i64, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(i64, String, String, i64, i64, Option<String>)> = crate::db::query_as(
         "SELECT id, name, sku, price_paise, stock_qty, hsn FROM products
          WHERE id = ?1 OR name LIKE ?2 ESCAPE '\\' OR sku LIKE ?2 ESCAPE '\\' OR hsn LIKE ?2 ESCAPE '\\'
          ORDER BY (id = ?1) DESC, name LIMIT ?3",
@@ -255,7 +255,7 @@ mod tests {
     #[tokio::test]
     async fn customer_link_tokens_never_appear() {
         let pool = db("token").await;
-        sqlx::query("UPDATE customers SET link_token = 'tok-secret-123' WHERE id = 1")
+        crate::db::query("UPDATE customers SET link_token = 'tok-secret-123' WHERE id = 1")
             .execute(&pool)
             .await
             .unwrap();

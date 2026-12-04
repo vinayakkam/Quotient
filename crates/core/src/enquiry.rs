@@ -1,12 +1,12 @@
 //! Customer enquiries: raw message in, parsed JSON and status as the agent works on it.
 
 use serde::Serialize;
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 use crate::audit::{self, Actor};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct Enquiry {
     pub id: i64,
     pub customer_id: i64,
@@ -22,7 +22,7 @@ pub async fn create_enquiry(
     raw_text: &str,
 ) -> Result<i64, DbError> {
     let mut tx = pool.begin().await?;
-    let id = sqlx::query("INSERT INTO enquiries (customer_id, raw_text) VALUES (?, ?)")
+    let id = crate::db::query("INSERT INTO enquiries (customer_id, raw_text) VALUES (?, ?)")
         .bind(customer_id)
         .bind(raw_text)
         .execute(&mut *tx)
@@ -35,7 +35,7 @@ pub async fn create_enquiry(
 }
 
 pub async fn get_enquiry(pool: &SqlitePool, id: i64) -> Result<Option<Enquiry>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT id, customer_id, raw_text, parsed_json, status FROM enquiries WHERE id = ?",
     )
     .bind(id)
@@ -51,7 +51,7 @@ pub async fn update_enquiry(
     status: &str,
     parsed_json: Option<&str>,
 ) -> Result<bool, DbError> {
-    let done = sqlx::query(
+    let done = crate::db::query(
         "UPDATE enquiries SET status = ?, parsed_json = COALESCE(?, parsed_json) WHERE id = ?",
     )
     .bind(status)
@@ -67,7 +67,7 @@ pub async fn open_clarifying(
     pool: &SqlitePool,
     customer_id: i64,
 ) -> Result<Option<Enquiry>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT id, customer_id, raw_text, parsed_json, status FROM enquiries
          WHERE customer_id = ? AND status = 'clarifying' ORDER BY id DESC LIMIT 1",
     )
@@ -91,7 +91,7 @@ pub async fn find_open_duplicate(
     customer_id: i64,
     text: &str,
 ) -> Result<Option<Enquiry>, DbError> {
-    let open: Vec<Enquiry> = sqlx::query_as(
+    let open: Vec<Enquiry> = crate::db::query_as(
         "SELECT e.id, e.customer_id, e.raw_text, e.parsed_json, e.status FROM enquiries e
          WHERE e.customer_id = ? AND e.created_at >= datetime('now', '-1 day')
            AND (e.status = 'parsed' OR (e.status = 'quoted' AND EXISTS (
@@ -112,7 +112,7 @@ pub async fn list_enquiries(
     status: Option<&str>,
     limit: i64,
 ) -> Result<Vec<Enquiry>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT id, customer_id, raw_text, parsed_json, status FROM enquiries
          WHERE (?1 IS NULL OR status = ?1) ORDER BY id DESC LIMIT ?2",
     )
@@ -123,7 +123,7 @@ pub async fn list_enquiries(
 }
 
 /// An enquiry for the owner's list: its customer, when it arrived, and its latest quote.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct EnquirySummary {
     pub id: i64,
     pub customer_id: i64,
@@ -144,7 +144,7 @@ pub async fn list_summaries(
     status: Option<&str>,
     limit: i64,
 ) -> Result<Vec<EnquirySummary>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT e.id, e.customer_id, c.name AS customer, e.raw_text, e.parsed_json, e.status,
                 e.created_at,
                 (SELECT COUNT(*) FROM quotes q WHERE q.enquiry_id = e.id) AS quotes,

@@ -2,12 +2,12 @@
 //! (docs/plan.md §2, §3). Stock and order change together or not at all.
 
 use serde::Serialize;
-use sqlx::sqlite::{SqliteConnection, SqlitePool};
+use crate::db::{SqliteConnection, SqlitePool};
 
 use crate::DbError;
 use crate::quote::QuoteLine;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct Order {
     pub id: i64,
     pub quote_id: i64,
@@ -38,7 +38,7 @@ pub enum OrderError {
 /// transaction; on error the caller must roll back (some lines may be reserved).
 pub async fn reserve_stock(conn: &mut SqliteConnection, quote_id: i64) -> Result<Order, OrderError> {
     let (status, lines_json): (String, String) =
-        sqlx::query_as("SELECT status, lines_json FROM quotes WHERE id = ?")
+        crate::db::query_as("SELECT status, lines_json FROM quotes WHERE id = ?")
             .bind(quote_id)
             .fetch_optional(&mut *conn)
             .await?
@@ -46,7 +46,7 @@ pub async fn reserve_stock(conn: &mut SqliteConnection, quote_id: i64) -> Result
     if matches!(status.as_str(), "rejected" | "superseded") {
         return Err(OrderError::QuoteClosed { quote_id, status });
     }
-    let existing: Option<(i64,)> = sqlx::query_as("SELECT id FROM orders WHERE quote_id = ?")
+    let existing: Option<(i64,)> = crate::db::query_as("SELECT id FROM orders WHERE quote_id = ?")
         .bind(quote_id)
         .fetch_optional(&mut *conn)
         .await?;
@@ -58,7 +58,7 @@ pub async fn reserve_stock(conn: &mut SqliteConnection, quote_id: i64) -> Result
         .map_err(|e| DbError::Decode(format!("quote {quote_id} lines_json: {e}").into()))?;
     for line in &lines {
         // Check and decrement in one statement so concurrent reservations cannot oversell.
-        let done = sqlx::query(
+        let done = crate::db::query(
             "UPDATE products SET stock_qty = stock_qty - ?1 WHERE id = ?2 AND stock_qty >= ?1",
         )
         .bind(line.qty)
@@ -67,7 +67,7 @@ pub async fn reserve_stock(conn: &mut SqliteConnection, quote_id: i64) -> Result
         .await?;
         if done.rows_affected() == 0 {
             let available: Option<(i64,)> =
-                sqlx::query_as("SELECT stock_qty FROM products WHERE id = ?")
+                crate::db::query_as("SELECT stock_qty FROM products WHERE id = ?")
                     .bind(line.product_id)
                     .fetch_optional(&mut *conn)
                     .await?;
@@ -79,11 +79,11 @@ pub async fn reserve_stock(conn: &mut SqliteConnection, quote_id: i64) -> Result
         }
     }
 
-    sqlx::query("UPDATE quotes SET status = 'approved' WHERE id = ?")
+    crate::db::query("UPDATE quotes SET status = 'approved' WHERE id = ?")
         .bind(quote_id)
         .execute(&mut *conn)
         .await?;
-    let order = sqlx::query_as(
+    let order = crate::db::query_as(
         "INSERT INTO orders (quote_id) VALUES (?)
          RETURNING id, quote_id, status, payment_status, paid_at, created_at",
     )
@@ -102,7 +102,7 @@ pub async fn create_order(pool: &SqlitePool, quote_id: i64) -> Result<Order, Ord
 }
 
 pub async fn get_order(pool: &SqlitePool, id: i64) -> Result<Option<Order>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT id, quote_id, status, payment_status, paid_at, created_at FROM orders WHERE id = ?",
     )
         .bind(id)
@@ -112,7 +112,7 @@ pub async fn get_order(pool: &SqlitePool, id: i64) -> Result<Option<Order>, DbEr
 
 /// The order opened for a quote (on approval), if any.
 pub async fn order_for_quote(pool: &SqlitePool, quote_id: i64) -> Result<Option<Order>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT id, quote_id, status, payment_status, paid_at, created_at FROM orders WHERE quote_id = ?",
     )
     .bind(quote_id)
@@ -121,7 +121,7 @@ pub async fn order_for_quote(pool: &SqlitePool, quote_id: i64) -> Result<Option<
 }
 
 /// An order with what the owner needs to see it at a glance.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct OrderSummary {
     pub id: i64,
     pub quote_id: i64,
@@ -148,7 +148,7 @@ pub async fn list_orders_by_payment(
     payment: Option<&str>,
     limit: i64,
 ) -> Result<Vec<OrderSummary>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT o.id, o.quote_id, q.enquiry_id, c.id AS customer_id, c.name AS customer_name,
                 q.total_paise, o.status, o.payment_status, o.paid_at, o.created_at,
                 (SELECT COUNT(*) FROM followups f WHERE f.order_id = o.id AND f.status = 'sent')
@@ -197,7 +197,7 @@ mod tests {
         assert_eq!(check_stock(&pool, 1).await.unwrap(), Some(100));
         assert_eq!(check_stock(&pool, 7).await.unwrap(), Some(470));
         assert_eq!(get_order(&pool, order.id).await.unwrap(), Some(order.clone()));
-        let (status,): (String,) = sqlx::query_as("SELECT status FROM quotes WHERE id = ?")
+        let (status,): (String,) = crate::db::query_as("SELECT status FROM quotes WHERE id = ?")
             .bind(q.id)
             .fetch_one(&pool)
             .await
@@ -235,7 +235,7 @@ mod tests {
         ));
         // Product 1 was decremented inside the transaction, then rolled back.
         assert_eq!(check_stock(&pool, 1).await.unwrap(), Some(120));
-        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM orders")
+        let (n,): (i64,) = crate::db::query_as("SELECT COUNT(*) FROM orders")
             .fetch_one(&pool)
             .await
             .unwrap();

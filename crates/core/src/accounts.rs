@@ -12,8 +12,7 @@ use argon2::{
 use rand_core::RngCore;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
-use std::str::FromStr;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 
@@ -62,7 +61,7 @@ pub enum AccountError {
     Db(#[from] DbError),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct Shop {
     pub id: i64,
     pub name: String,
@@ -71,7 +70,7 @@ pub struct Shop {
 }
 
 /// Who a session belongs to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct Me {
     pub user_id: i64,
     pub email: String,
@@ -80,9 +79,8 @@ pub struct Me {
 }
 
 pub async fn connect(url: &str) -> Result<SqlitePool, DbError> {
-    let opts = SqliteConnectOptions::from_str(url)?.create_if_missing(true).foreign_keys(true);
-    let pool = SqlitePoolOptions::new().connect_with(opts).await?;
-    sqlx::raw_sql(SCHEMA).execute(&pool).await?;
+    let pool = crate::db::open(url).await?;
+    crate::db::raw_sql(SCHEMA).execute(&pool).await?;
     Ok(pool)
 }
 
@@ -113,16 +111,16 @@ fn sha256_hex(s: &str) -> String {
 
 /// All shops, oldest first.
 pub async fn shops(pool: &SqlitePool) -> Result<Vec<Shop>, DbError> {
-    sqlx::query_as("SELECT id, name, db_url FROM shops ORDER BY id").fetch_all(pool).await
+    crate::db::query_as("SELECT id, name, db_url FROM shops ORDER BY id").fetch_all(pool).await
 }
 
 pub async fn shop(pool: &SqlitePool, id: i64) -> Result<Option<Shop>, DbError> {
-    sqlx::query_as("SELECT id, name, db_url FROM shops WHERE id = ?").bind(id).fetch_optional(pool).await
+    crate::db::query_as("SELECT id, name, db_url FROM shops WHERE id = ?").bind(id).fetch_optional(pool).await
 }
 
 /// A shop with no owner account yet (the shop database that existed before accounts).
 pub async fn unclaimed_shop(pool: &SqlitePool) -> Result<Option<Shop>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT id, name, db_url FROM shops s WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.shop_id = s.id)
          ORDER BY id LIMIT 1",
     )
@@ -138,12 +136,12 @@ pub async fn add_shop(pool: &SqlitePool, name: &str, db_url: &str) -> Result<Sho
     }
     let mut tx = pool.begin().await?;
     // A unique placeholder first, then the real URL once the id is known.
-    let (id,): (i64,) = sqlx::query_as("INSERT INTO shops (name, db_url) VALUES (?, 'pending:' || hex(randomblob(8))) RETURNING id")
+    let (id,): (i64,) = crate::db::query_as("INSERT INTO shops (name, db_url) VALUES (?, 'pending:' || hex(randomblob(8))) RETURNING id")
         .bind(name)
         .fetch_one(&mut *tx)
         .await?;
     let url = db_url.replace("{id}", &id.to_string());
-    sqlx::query("UPDATE shops SET db_url = ? WHERE id = ?").bind(&url).bind(id).execute(&mut *tx).await?;
+    crate::db::query("UPDATE shops SET db_url = ? WHERE id = ?").bind(&url).bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Shop { id, name: name.to_owned(), db_url: url })
 }
@@ -153,7 +151,7 @@ pub async fn add_owner(pool: &SqlitePool, shop_id: i64, email: &str, password: &
     let email = normalize_email(email)?;
     let hash = hash_password(password)?;
     let row: Result<(i64,), DbError> =
-        sqlx::query_as("INSERT INTO users (shop_id, email, password_hash) VALUES (?, ?, ?) RETURNING id")
+        crate::db::query_as("INSERT INTO users (shop_id, email, password_hash) VALUES (?, ?, ?) RETURNING id")
             .bind(shop_id)
             .bind(&email)
             .bind(&hash)
@@ -170,7 +168,7 @@ pub async fn add_owner(pool: &SqlitePool, shop_id: i64, email: &str, password: &
 /// wrong password, and a hash is computed either way, so accounts cannot be probed.
 pub async fn verify_login(pool: &SqlitePool, email: &str, password: &str) -> Result<i64, AccountError> {
     let email = email.trim().to_ascii_lowercase();
-    let row: Option<(i64, String)> = sqlx::query_as("SELECT id, password_hash FROM users WHERE email = ?")
+    let row: Option<(i64, String)> = crate::db::query_as("SELECT id, password_hash FROM users WHERE email = ?")
         .bind(&email)
         .fetch_optional(pool)
         .await?;
@@ -189,7 +187,7 @@ pub async fn new_session(pool: &SqlitePool, user_id: i64) -> Result<String, DbEr
     let mut bytes = [0u8; 32];
     OsRng.fill_bytes(&mut bytes);
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    sqlx::query("INSERT INTO sessions (token_sha256, user_id, expires_at) VALUES (?, ?, datetime('now', ?))")
+    crate::db::query("INSERT INTO sessions (token_sha256, user_id, expires_at) VALUES (?, ?, datetime('now', ?))")
         .bind(sha256_hex(&token))
         .bind(user_id)
         .bind(format!("+{SESSION_DAYS} days"))
@@ -203,7 +201,7 @@ pub async fn session(pool: &SqlitePool, token: &str) -> Result<Option<Me>, DbErr
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Ok(None);
     }
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT u.id AS user_id, u.email, s.id AS shop_id, s.name AS shop_name
          FROM sessions x JOIN users u ON u.id = x.user_id JOIN shops s ON s.id = u.shop_id
          WHERE x.token_sha256 = ? AND x.expires_at > datetime('now')",
@@ -214,13 +212,13 @@ pub async fn session(pool: &SqlitePool, token: &str) -> Result<Option<Me>, DbErr
 }
 
 pub async fn end_session(pool: &SqlitePool, token: &str) -> Result<(), DbError> {
-    sqlx::query("DELETE FROM sessions WHERE token_sha256 = ?").bind(sha256_hex(token)).execute(pool).await?;
-    sqlx::query("DELETE FROM sessions WHERE expires_at <= datetime('now')").execute(pool).await?;
+    crate::db::query("DELETE FROM sessions WHERE token_sha256 = ?").bind(sha256_hex(token)).execute(pool).await?;
+    crate::db::query("DELETE FROM sessions WHERE expires_at <= datetime('now')").execute(pool).await?;
     Ok(())
 }
 
 pub async fn rename_shop(pool: &SqlitePool, id: i64, name: &str) -> Result<(), DbError> {
-    sqlx::query("UPDATE shops SET name = ? WHERE id = ?").bind(name.trim()).bind(id).execute(pool).await?;
+    crate::db::query("UPDATE shops SET name = ? WHERE id = ?").bind(name.trim()).bind(id).execute(pool).await?;
     Ok(())
 }
 
@@ -255,7 +253,7 @@ mod tests {
         let token = new_session(&db, user).await.unwrap();
         let me = session(&db, &token).await.unwrap().unwrap();
         assert_eq!((me.email.as_str(), me.shop_id), ("owner@shop.in", shop.id));
-        let (stored,): (String,) = sqlx::query_as("SELECT token_sha256 FROM sessions").fetch_one(&db).await.unwrap();
+        let (stored,): (String,) = crate::db::query_as("SELECT token_sha256 FROM sessions").fetch_one(&db).await.unwrap();
         assert_ne!(stored, token, "only the hash is stored");
         assert!(session(&db, &"0".repeat(64)).await.unwrap().is_none());
         end_session(&db, &token).await.unwrap();
@@ -268,7 +266,7 @@ mod tests {
         let shop = add_shop(&db, "Shop", "sqlite://x-{id}.db").await.unwrap();
         let user = add_owner(&db, shop.id, "a@b.in", "long enough").await.unwrap();
         let token = new_session(&db, user).await.unwrap();
-        sqlx::query("UPDATE sessions SET expires_at = datetime('now', '-1 minute')").execute(&db).await.unwrap();
+        crate::db::query("UPDATE sessions SET expires_at = datetime('now', '-1 minute')").execute(&db).await.unwrap();
         assert!(session(&db, &token).await.unwrap().is_none());
     }
 }

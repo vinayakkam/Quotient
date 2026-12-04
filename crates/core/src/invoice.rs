@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 use crate::doclayout::{col, header, inr, nice_date, notes, parties, room, table, totals};
@@ -169,7 +169,7 @@ pub fn amount_in_words(paise: i64) -> String {
     }
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(crate::db::FromRow)]
 struct Row {
     payment_status: String,
     paid_at: Option<String>,
@@ -187,7 +187,7 @@ struct Row {
 
 /// The tax invoice of a paid order as a PDF.
 pub async fn invoice_pdf(pool: &SqlitePool, order_id: i64, shop: &Shop) -> Result<Vec<u8>, InvoiceError> {
-    let row: Row = sqlx::query_as(
+    let row: Row = crate::db::query_as(
         "SELECT o.payment_status, o.paid_at, date(o.paid_at, '+330 minutes') AS paid_date, q.id AS quote_id, q.lines_json, q.subtotal_paise,
                 q.tax_paise, q.total_paise, c.name, c.phone, c.gstin
          FROM orders o
@@ -211,7 +211,7 @@ pub async fn invoice_pdf(pool: &SqlitePool, order_id: i64, shop: &Shop) -> Resul
     let mut hsn: BTreeMap<i64, String> = BTreeMap::new();
     for l in &lines {
         if let std::collections::btree_map::Entry::Vacant(slot) = hsn.entry(l.product_id) {
-            let h: Option<(Option<String>,)> = sqlx::query_as("SELECT hsn FROM products WHERE id = ?")
+            let h: Option<(Option<String>,)> = crate::db::query_as("SELECT hsn FROM products WHERE id = ?")
                 .bind(l.product_id)
                 .fetch_optional(pool)
                 .await?;
@@ -219,7 +219,7 @@ pub async fn invoice_pdf(pool: &SqlitePool, order_id: i64, shop: &Shop) -> Resul
         }
     }
     // The UPI reference the owner typed when marking it paid, if any.
-    let reference: Option<(Option<String>,)> = sqlx::query_as(
+    let reference: Option<(Option<String>,)> = crate::db::query_as(
         "SELECT json_extract(details_json, '$.reference') FROM audit_log
          WHERE action = 'order.paid' AND json_extract(details_json, '$.order_id') = ?
          ORDER BY id DESC LIMIT 1",
@@ -439,14 +439,14 @@ mod tests {
     #[tokio::test]
     async fn local_sale_splits_cgst_and_sgst() {
         let (pool, order) = paid_order("invoice-local").await;
-        sqlx::query("UPDATE products SET hsn = '3917' WHERE id IN (1, 7)").execute(&pool).await.unwrap();
+        crate::db::query("UPDATE products SET hsn = '3917' WHERE id IN (1, 7)").execute(&pool).await.unwrap();
         mark_paid(&pool, order, Some("412345678901")).await.unwrap();
         let pdf = invoice_pdf(&pool, order, &shop()).await.unwrap();
         std::fs::write(std::env::temp_dir().join("quotient-sample-invoice.pdf"), &pdf).unwrap();
         crate::pdf::tests::assert_valid_pdf(&pdf);
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("(TAX INVOICE)") && text.contains("(Shree Hardware"));
-        let (ist,): (String,) = sqlx::query_as("SELECT date(paid_at, '+330 minutes') FROM orders WHERE id = ?")
+        let (ist,): (String,) = crate::db::query_as("SELECT date(paid_at, '+330 minutes') FROM orders WHERE id = ?")
             .bind(order)
             .fetch_one(&pool)
             .await

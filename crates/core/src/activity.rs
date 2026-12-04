@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 
@@ -197,7 +197,7 @@ pub async fn activity(
          ORDER BY a.id DESC LIMIT ?2"
     );
     let rows: Vec<(i64, String, String, String, String, Option<String>)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(before).bind(limit).fetch_all(pool).await?;
+        crate::db::query_as(crate::db::AssertSqlSafe(sql)).bind(before).bind(limit).fetch_all(pool).await?;
     Ok(rows
         .into_iter()
         .filter_map(|(id_, at, actor, action, details, customer)| {

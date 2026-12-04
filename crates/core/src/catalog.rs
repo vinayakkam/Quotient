@@ -3,14 +3,14 @@
 //! customer instead of failing the run.
 
 use serde::Serialize;
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 
 /// Max candidates `find_substitute` returns; the agent picks one and the owner approves it.
 const SUBSTITUTE_LIMIT: i64 = 3;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct Product {
     pub id: i64,
     pub name: String,
@@ -26,7 +26,7 @@ pub struct Product {
 
 /// Catalog price for one unit. Discounts are not in the catalog: any discount is an owner
 /// decision made through the approval queue (docs/plan.md §4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, crate::db::FromRow)]
 pub struct Price {
     pub unit_price_paise: i64,
     pub gst_rate_bps: i64,
@@ -34,7 +34,7 @@ pub struct Price {
 
 /// Current available quantity, or `None` if the product does not exist.
 pub async fn check_stock(pool: &SqlitePool, product_id: i64) -> Result<Option<i64>, DbError> {
-    let row: Option<(i64,)> = sqlx::query_as("SELECT stock_qty FROM products WHERE id = ?")
+    let row: Option<(i64,)> = crate::db::query_as("SELECT stock_qty FROM products WHERE id = ?")
         .bind(product_id)
         .fetch_optional(pool)
         .await?;
@@ -43,7 +43,7 @@ pub async fn check_stock(pool: &SqlitePool, product_id: i64) -> Result<Option<i6
 
 /// Unit price and GST rate, or `None` if the product does not exist.
 pub async fn get_price(pool: &SqlitePool, product_id: i64) -> Result<Option<Price>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT price_paise AS unit_price_paise, gst_rate_bps FROM products WHERE id = ?",
     )
     .bind(product_id)
@@ -58,7 +58,7 @@ pub async fn find_substitute(
     product_id: i64,
     qty: i64,
 ) -> Result<Vec<Product>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT p.id, p.name, p.sku, p.unit, p.price_paise, p.gst_rate_bps, p.stock_qty, p.category, p.hsn
          FROM products p
          JOIN products orig ON orig.id = ?1
@@ -87,7 +87,7 @@ pub async fn search_products(
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_owned())
         .filter(|w| !w.is_empty())
         .collect();
-    let all: Vec<Product> = sqlx::query_as(
+    let all: Vec<Product> = crate::db::query_as(
         "SELECT id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn FROM products",
     )
     .fetch_all(pool)

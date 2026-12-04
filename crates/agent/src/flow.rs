@@ -713,7 +713,7 @@ mod tests {
     }
 
     async fn quote_status(pool: &SqlitePool, id: i64) -> String {
-        let (s,): (String,) = sqlx::query_as("SELECT status FROM quotes WHERE id = ?")
+        let (s,): (String,) = quotient_core::db::query_as("SELECT status FROM quotes WHERE id = ?")
             .bind(id)
             .fetch_one(pool)
             .await

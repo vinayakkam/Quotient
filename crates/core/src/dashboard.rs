@@ -5,7 +5,7 @@
 //! by the shop's offset (IST, +330 minutes, by default) before taking the date.
 
 use serde::Serialize;
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 
@@ -68,7 +68,7 @@ pub async fn dashboard(
 ) -> Result<Dashboard, DbError> {
     let shift = format!("{offset_minutes:+} minutes");
     let (today, yesterday): (String, String) =
-        sqlx::query_as("SELECT date(?1, ?2), date(?1, ?2, '-1 day')")
+        crate::db::query_as("SELECT date(?1, ?2), date(?1, ?2, '-1 day')")
             .bind(now)
             .bind(&shift)
             .fetch_one(pool)
@@ -78,7 +78,7 @@ pub async fn dashboard(
     let per_day = |sql: &'static str| {
         let (shift, today, yesterday) = (shift.clone(), today.clone(), yesterday.clone());
         async move {
-            sqlx::query_as::<_, (i64, i64)>(sql)
+            crate::db::query_as::<(i64, i64)>(sql)
                 .bind(shift)
                 .bind(today)
                 .bind(yesterday)
@@ -104,7 +104,7 @@ pub async fn dashboard(
          FROM orders WHERE payment_status = 'paid' AND paid_at IS NOT NULL",
     )
     .await?;
-    let (amount_t,): (i64,) = sqlx::query_as(
+    let (amount_t,): (i64,) = crate::db::query_as(
         "SELECT COALESCE(SUM(q.total_paise), 0) FROM orders o JOIN quotes q ON q.id = o.quote_id
          WHERE o.payment_status = 'paid' AND date(o.paid_at, ?1) = ?2",
     )
@@ -114,7 +114,7 @@ pub async fn dashboard(
     .await?;
 
     // Agent time of each quoted enquiry, by shop day.
-    let timings: Vec<(String, i64)> = sqlx::query_as(
+    let timings: Vec<(String, i64)> = crate::db::query_as(
         "SELECT date(created_at, ?1), CAST(json_extract(details_json, '$.total_ms') AS INTEGER)
          FROM audit_log
          WHERE action = 'enquiry.timing' AND json_extract(details_json, '$.outcome') = 'quoted'
@@ -135,7 +135,7 @@ pub async fn dashboard(
     let per = |total: i64, n: i64| (n > 0).then(|| (total as f64 / n as f64 / 1000.0).round() as i64);
 
     let (pending,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM approvals WHERE status = 'pending'")
+        crate::db::query_as("SELECT COUNT(*) FROM approvals WHERE status = 'pending'")
             .fetch_one(pool)
             .await?;
 
@@ -161,7 +161,7 @@ pub async fn dashboard(
 }
 
 /// One shop day of activity, for the metrics charts.
-#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Serialize, crate::db::FromRow)]
 pub struct Day {
     /// `YYYY-MM-DD` in the shop's time zone.
     pub date: String,
@@ -184,7 +184,7 @@ pub async fn daily(
 ) -> Result<Vec<Day>, DbError> {
     let shift = format!("{offset_minutes:+} minutes");
     let days = days.clamp(1, 90);
-    sqlx::query_as(
+    crate::db::query_as(
         "WITH RECURSIVE d(n, date) AS (
              SELECT 0, date(?1, ?2, printf('-%d days', ?3 - 1))
              UNION ALL SELECT n + 1, date(date, '+1 day') FROM d WHERE n + 1 < ?3)
@@ -224,7 +224,7 @@ mod tests {
         let pool = connect(&format!("sqlite://{}", path.display())).await.unwrap();
         seed(&pool).await.unwrap();
         // The seed's six enquiries were created "now"; move them out of the test days.
-        sqlx::query("UPDATE enquiries SET created_at = '2026-01-01 00:00:00'")
+        crate::db::query("UPDATE enquiries SET created_at = '2026-01-01 00:00:00'")
             .execute(&pool)
             .await
             .unwrap();
@@ -232,7 +232,7 @@ mod tests {
     }
 
     async fn audit_at(pool: &SqlitePool, at: &str, action: &str, details: Value) {
-        sqlx::query("INSERT INTO audit_log (actor, action, details_json, created_at) VALUES ('agent', ?, ?, ?)")
+        crate::db::query("INSERT INTO audit_log (actor, action, details_json, created_at) VALUES ('agent', ?, ?, ?)")
             .bind(action)
             .bind(details.to_string())
             .bind(at)
@@ -242,7 +242,7 @@ mod tests {
     }
 
     async fn enquiry_at(pool: &SqlitePool, at: &str) {
-        sqlx::query("INSERT INTO enquiries (customer_id, raw_text, created_at) VALUES (1, 'x', ?)")
+        crate::db::query("INSERT INTO enquiries (customer_id, raw_text, created_at) VALUES (1, 'x', ?)")
             .bind(at)
             .execute(pool)
             .await
@@ -254,7 +254,7 @@ mod tests {
         let line = crate::quote::LineInput { product_id: product, qty: 1, unit_price_paise: None };
         let q = crate::quote::create_quote(pool, 1, &[line]).await.unwrap();
         let o = crate::order::create_order(pool, q.id).await.unwrap();
-        sqlx::query("UPDATE orders SET payment_status = 'paid', status = 'confirmed', paid_at = ? WHERE id = ?")
+        crate::db::query("UPDATE orders SET payment_status = 'paid', status = 'confirmed', paid_at = ? WHERE id = ?")
             .bind(at)
             .bind(o.id)
             .execute(pool)

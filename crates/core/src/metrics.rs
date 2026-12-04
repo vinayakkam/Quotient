@@ -3,7 +3,7 @@
 //! that needed the owner, and errors the system recovered from.
 
 use serde::Serialize;
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 
@@ -53,7 +53,7 @@ pub async fn metrics(pool: &SqlitePool, baseline_minutes: i64) -> Result<Metrics
 }
 
 async fn time_metrics(pool: &SqlitePool, baseline_minutes: i64) -> Result<TimeMetrics, DbError> {
-    let rows: Vec<(i64, String)> = sqlx::query_as(
+    let rows: Vec<(i64, String)> = crate::db::query_as(
         "SELECT CAST(json_extract(details_json, '$.total_ms') AS INTEGER),
                 COALESCE(json_extract(details_json, '$.outcome'), '')
          FROM audit_log WHERE action = 'enquiry.timing'",
@@ -87,14 +87,14 @@ fn median(sorted: &[i64]) -> i64 {
 }
 
 async fn action_metrics(pool: &SqlitePool) -> Result<ActionMetrics, DbError> {
-    let (automatic,): (i64,) = sqlx::query_as(
+    let (automatic,): (i64,) = crate::db::query_as(
         "SELECT COUNT(*) FROM audit_log
          WHERE (actor = 'agent' AND (action LIKE 'tool.%' OR action = 'enquiry.parsed'))
             OR (actor = 'system' AND action = 'followup.drafted')",
     )
     .fetch_one(pool)
     .await?;
-    let (needed, approved, edited, rejected, pending): (i64, i64, i64, i64, i64) = sqlx::query_as(
+    let (needed, approved, edited, rejected, pending): (i64, i64, i64, i64, i64) = crate::db::query_as(
         "SELECT COUNT(*),
                 COALESCE(SUM(status = 'approved'), 0), COALESCE(SUM(status = 'edited'), 0),
                 COALESCE(SUM(status = 'rejected'), 0), COALESCE(SUM(status = 'pending'), 0)
@@ -139,7 +139,7 @@ pub struct OrderMetrics {
 
 async fn recovery_metrics(pool: &SqlitePool) -> Result<RecoveryMetrics, DbError> {
     let count = |sql: &'static str| async move {
-        sqlx::query_as::<_, (i64,)>(sql).fetch_one(pool).await.map(|(n,)| n)
+        crate::db::query_as::<(i64,)>(sql).fetch_one(pool).await.map(|(n,)| n)
     };
     let substitutes_offered = count(
         "SELECT COUNT(*) FROM audit_log WHERE action = 'tool.find_substitute'
@@ -180,7 +180,7 @@ async fn recovery_metrics(pool: &SqlitePool) -> Result<RecoveryMetrics, DbError>
 }
 
 async fn order_metrics(pool: &SqlitePool) -> Result<OrderMetrics, DbError> {
-    #[derive(sqlx::FromRow)]
+    #[derive(crate::db::FromRow)]
     struct Row {
         total: i64,
         open: i64,
@@ -190,7 +190,7 @@ async fn order_metrics(pool: &SqlitePool) -> Result<OrderMetrics, DbError> {
         paid_paise: i64,
         unpaid_paise: i64,
     }
-    let r: Row = sqlx::query_as(
+    let r: Row = crate::db::query_as(
         "SELECT COUNT(*) AS total,
                 COALESCE(SUM(o.status = 'open'), 0) AS open,
                 COALESCE(SUM(o.status = 'confirmed'), 0) AS confirmed,

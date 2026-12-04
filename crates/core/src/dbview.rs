@@ -7,7 +7,7 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, Column, Row, TypeInfo, ValueRef, sqlite::{SqlitePool, SqliteRow}};
+use crate::db::{AssertSqlSafe, Row, SqlitePool};
 
 use crate::DbError;
 
@@ -57,15 +57,15 @@ fn source(table: &'static str) -> &'static str {
 }
 
 async fn columns(pool: &SqlitePool, table: &'static str) -> Result<Vec<String>, DbError> {
-    let row = sqlx::query(AssertSqlSafe(format!("SELECT * FROM {} LIMIT 0", source(table))))
-        .fetch_optional(pool)
+    let names = crate::db::query(AssertSqlSafe(format!("SELECT * FROM {} LIMIT 0", source(table))))
+        .columns(pool)
         .await?;
-    if let Some(r) = row {
-        return Ok(r.columns().iter().map(|c| c.name().to_owned()).collect());
+    if !names.is_empty() {
+        return Ok(names);
     }
     // No rows: ask SQLite for the declared columns instead.
     let base = if table == "settings_redacted" { "settings" } else { table };
-    let cols: Vec<(String,)> = sqlx::query_as(AssertSqlSafe(format!(
+    let cols: Vec<(String,)> = crate::db::query_as(AssertSqlSafe(format!(
         "SELECT name FROM pragma_table_info('{base}') ORDER BY cid"
     )))
     .fetch_all(pool)
@@ -83,7 +83,7 @@ pub async fn tables(pool: &SqlitePool) -> Result<Vec<TableInfo>, DbError> {
     let mut out = Vec::with_capacity(TABLES.len());
     for name in TABLES {
         let (rows,): (i64,) =
-            sqlx::query_as(AssertSqlSafe(format!("SELECT COUNT(*) FROM {}", source(name))))
+            crate::db::query_as(AssertSqlSafe(format!("SELECT COUNT(*) FROM {}", source(name))))
                 .fetch_one(pool)
                 .await?;
         out.push(TableInfo { name, rows, columns: columns(pool, name).await? });
@@ -116,14 +116,14 @@ pub async fn rows(
     let filter = format!("WHERE (?1 IS NULL OR ({haystack}) LIKE ?1)");
     let order = if cols.iter().any(|c| c == "id") { "ORDER BY id DESC" } else { "" };
 
-    let (total,): (i64,) = sqlx::query_as(AssertSqlSafe(format!(
+    let (total,): (i64,) = crate::db::query_as(AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM {} {filter}",
         source(table)
     )))
     .bind(&like)
     .fetch_one(pool)
     .await?;
-    let found: Vec<SqliteRow> = sqlx::query(AssertSqlSafe(format!(
+    let found: Vec<Row> = crate::db::query(AssertSqlSafe(format!(
         "SELECT * FROM {} {filter} {order} LIMIT ?2 OFFSET ?3",
         source(table)
     )))
@@ -137,16 +137,13 @@ pub async fn rows(
 }
 
 /// A SQLite value as JSON: integers and reals as numbers, text as strings, NULL as null.
-fn cell(row: &SqliteRow, i: usize) -> Value {
-    let Ok(raw) = row.try_get_raw(i) else { return Value::Null };
-    if raw.is_null() {
-        return Value::Null;
-    }
-    match raw.type_info().name() {
-        "INTEGER" => row.try_get::<i64, _>(i).map(Value::from).unwrap_or(Value::Null),
-        "REAL" => row.try_get::<f64, _>(i).map(Value::from).unwrap_or(Value::Null),
-        "BLOB" => Value::from("(binary)"),
-        _ => row.try_get::<String, _>(i).map(Value::from).unwrap_or(Value::Null),
+fn cell(row: &Row, i: usize) -> Value {
+    match row.value(i) {
+        Some(libsql::Value::Integer(n)) => Value::from(*n),
+        Some(libsql::Value::Real(r)) => Value::from(*r),
+        Some(libsql::Value::Text(t)) => Value::from(t.clone()),
+        Some(libsql::Value::Blob(_)) => Value::from("(binary)"),
+        Some(libsql::Value::Null) | None => Value::Null,
     }
 }
 

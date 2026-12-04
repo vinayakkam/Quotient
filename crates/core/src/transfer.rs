@@ -20,7 +20,7 @@
 //! not stop the others. Export writes the same shape, so a file can round-trip.
 
 use serde::{Deserialize, Serialize};
-use sqlx::sqlite::SqlitePool;
+use crate::db::SqlitePool;
 
 use crate::DbError;
 use crate::{customer, gstin, inventory};
@@ -146,7 +146,7 @@ async fn import_product(pool: &SqlitePool, p: &ImportProduct) -> Result<(Action,
         .unwrap_or_else(|| make_sku(&p.category, &p.name));
     let price_paise = paise(p.price)?;
     let gst_rate_bps = bps(p.gst)?;
-    let existing: Option<(i64, i64)> = sqlx::query_as("SELECT id, stock_qty FROM products WHERE sku = ?")
+    let existing: Option<(i64, i64)> = crate::db::query_as("SELECT id, stock_qty FROM products WHERE sku = ?")
         .bind(&sku)
         .fetch_optional(pool)
         .await
@@ -205,7 +205,7 @@ async fn import_customer(pool: &SqlitePool, c: &ImportCustomer) -> Result<Action
             .ok_or_else(|| format!("`{phone}` is not a phone number"))?,
         None => {
             // No phone: match by exact name, so importing the same file twice adds nobody.
-            let found: Option<(i64,)> = sqlx::query_as("SELECT id FROM customers WHERE name = ? AND phone IS NULL")
+            let found: Option<(i64,)> = crate::db::query_as("SELECT id FROM customers WHERE name = ? AND phone IS NULL")
                 .bind(name)
                 .fetch_optional(pool)
                 .await
@@ -213,7 +213,7 @@ async fn import_customer(pool: &SqlitePool, c: &ImportCustomer) -> Result<Action
             let id = match found {
                 Some((id,)) => id,
                 None => {
-                    let (id,): (i64,) = sqlx::query_as("INSERT INTO customers (name, notes) VALUES (?, 'Imported') RETURNING id")
+                    let (id,): (i64,) = crate::db::query_as("INSERT INTO customers (name, notes) VALUES (?, 'Imported') RETURNING id")
                         .bind(name)
                         .fetch_one(pool)
                         .await

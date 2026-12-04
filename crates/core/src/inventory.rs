@@ -7,7 +7,7 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::sqlite::{SqliteConnection, SqlitePool};
+use crate::db::{SqliteConnection, SqlitePool};
 
 use crate::DbError;
 use crate::audit::{self, Actor};
@@ -123,7 +123,7 @@ pub async fn list_products(
     category: Option<&str>,
 ) -> Result<Vec<Product>, DbError> {
     let like = search.map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("%{s}%"));
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn FROM products
          WHERE (?1 IS NULL OR name LIKE ?1 OR sku LIKE ?1)
            AND (?2 IS NULL OR category = ?2)
@@ -136,7 +136,7 @@ pub async fn list_products(
 }
 
 pub async fn get_product(pool: &SqlitePool, id: i64) -> Result<Option<Product>, DbError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn
          FROM products WHERE id = ?",
     )
@@ -146,7 +146,7 @@ pub async fn get_product(pool: &SqlitePool, id: i64) -> Result<Option<Product>, 
 }
 
 async fn load(conn: &mut SqliteConnection, id: i64) -> Result<Product, InventoryError> {
-    sqlx::query_as(
+    crate::db::query_as(
         "SELECT id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn
          FROM products WHERE id = ?",
     )
@@ -169,7 +169,7 @@ pub async fn create_product(pool: &SqlitePool, p: &NewProduct) -> Result<Product
     let hsn = p.hsn.as_deref().map(hsn).transpose()?.flatten();
 
     let mut tx = pool.begin().await?;
-    let product: Product = sqlx::query_as(
+    let product: Product = crate::db::query_as(
         "INSERT INTO products (name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn",
@@ -211,7 +211,7 @@ pub async fn update_product(
 
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let before = load(&mut tx, id).await?;
-    let after: Product = sqlx::query_as(
+    let after: Product = crate::db::query_as(
         "UPDATE products SET name = COALESCE(?, name), unit = COALESCE(?, unit),
                 price_paise = COALESCE(?, price_paise), gst_rate_bps = COALESCE(?, gst_rate_bps),
                 category = COALESCE(?, category),
@@ -255,7 +255,7 @@ pub async fn set_category_gst(
     let category = text("category", category, 40)?.to_lowercase();
     let bps = gst(gst_rate_bps)?;
     let mut tx = pool.begin().await?;
-    let changed = sqlx::query(
+    let changed = crate::db::query(
         "UPDATE products SET gst_rate_bps = ? WHERE category = ? AND gst_rate_bps != ?",
     )
     .bind(bps)
@@ -264,7 +264,7 @@ pub async fn set_category_gst(
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    let (exists,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM products WHERE category = ?")
+    let (exists,): (i64,) = crate::db::query_as("SELECT COUNT(*) FROM products WHERE category = ?")
         .bind(&category)
         .fetch_one(&mut *tx)
         .await?;
@@ -327,7 +327,7 @@ pub async fn set_stock(
 }
 
 async fn set_qty(conn: &mut SqliteConnection, id: i64, qty: i64) -> Result<Product, InventoryError> {
-    Ok(sqlx::query_as(
+    Ok(crate::db::query_as(
         "UPDATE products SET stock_qty = ? WHERE id = ?
          RETURNING id, name, sku, unit, price_paise, gst_rate_bps, stock_qty, category, hsn",
     )
