@@ -3,7 +3,7 @@
 //! continues on new pages with its header repeated, and a totals block with the grand
 //! total on a black band. Black and white only, like the app.
 
-use crate::pdfdoc::{Doc, Font, Jpeg, MARGIN, PAGE_H, PAGE_W, width, wrap};
+use crate::pdfdoc::{Doc, Font, Image, MARGIN, PAGE_H, PAGE_W, width, wrap};
 use crate::settings::Shop;
 
 pub const CONTENT_W: f32 = PAGE_W - 2.0 * MARGIN;
@@ -42,7 +42,7 @@ pub fn rs(paise: i64) -> String {
 }
 
 /// Draws the page header and returns the y below it.
-pub fn header(doc: &mut Doc, shop: &Shop, logo: Option<&Jpeg>, title: &str, meta: &[(&str, String)]) -> f32 {
+pub fn header(doc: &mut Doc, shop: &Shop, logo: Option<&Image>, title: &str, meta: &[(&str, String)]) -> f32 {
     let top = MARGIN;
     let mut x = MARGIN;
     if let Some(logo) = logo {

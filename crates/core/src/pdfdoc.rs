@@ -1,6 +1,6 @@
 //! A small PDF page builder for the quote and the tax invoice: Helvetica text with real
 //! widths (so money can be right-aligned and long names wrapped), lines, filled boxes
-//! and one JPEG image (the shop logo). Hand-written PDF 1.4 with the 14 standard fonts,
+//! and one image (the shop logo, JPEG or PNG). Hand-written PDF 1.4 with the 14 standard fonts,
 //! so there is no font file and no PDF dependency.
 //!
 //! Coordinates are PDF points from the top-left of an A4 page (595 x 842); the builder
@@ -90,19 +90,38 @@ fn escape(s: &str) -> String {
     out
 }
 
-/// A baseline JPEG to place on the page.
+/// Largest logo side accepted, in pixels, so a small file cannot unpack into a huge one.
+const MAX_SIDE: u32 = 2000;
+
+/// An image to place on the page: a JPEG embedded as it is, or a PNG decoded and stored
+/// compressed, with any transparency blended onto white (a PDF image without a mask has
+/// no transparency, and a browser's JPEG conversion turns it black).
 #[derive(Clone)]
-pub struct Jpeg {
+pub struct Image {
+    /// The file as uploaded, for serving it back.
     pub bytes: Vec<u8>,
+    pub content_type: &'static str,
     pub width: u32,
     pub height: u32,
     /// 1 grey, 3 RGB, 4 CMYK.
     pub components: u8,
+    /// What goes in the PDF stream, and its filter.
+    stream: Vec<u8>,
+    filter: &'static str,
 }
 
-impl Jpeg {
-    /// Reads the size from the frame header. `None` if this is not a JPEG we can embed.
-    pub fn parse(bytes: Vec<u8>) -> Option<Jpeg> {
+impl Image {
+    /// A JPEG or PNG we can embed, or `None`.
+    pub fn parse(bytes: Vec<u8>) -> Option<Image> {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Image::png(bytes)
+        } else {
+            Image::jpeg(bytes)
+        }
+    }
+
+    /// Reads the size from the frame header.
+    fn jpeg(bytes: Vec<u8>) -> Option<Image> {
         if !bytes.starts_with(&[0xFF, 0xD8]) {
             return None;
         }
@@ -125,7 +144,15 @@ impl Jpeg {
                 if width == 0 || height == 0 || !matches!(components, 1 | 3 | 4) {
                     return None;
                 }
-                return Some(Jpeg { bytes, width, height, components });
+                return Some(Image {
+                    stream: bytes.clone(),
+                    bytes,
+                    content_type: "image/jpeg",
+                    width,
+                    height,
+                    components,
+                    filter: "/DCTDecode",
+                });
             }
             if marker == 0xD9 || marker == 0xDA {
                 return None;
@@ -134,12 +161,53 @@ impl Jpeg {
         }
         None
     }
+
+    /// Decodes to 8-bit grey or RGB, blends alpha onto white, then deflates the pixels.
+    fn png(bytes: Vec<u8>) -> Option<Image> {
+        use png::{BitDepth, ColorType, Transformations};
+        use std::io::Write;
+
+        let mut decoder = png::Decoder::new_with_limits(std::io::Cursor::new(&bytes), png::Limits { bytes: 32 << 20 });
+        // Palette and low bit depths become 8-bit grey or RGB, tRNS becomes alpha.
+        decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
+        let mut reader = decoder.read_info().ok()?;
+        let (width, height) = reader.info().size();
+        if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
+            return None;
+        }
+        let mut buf = vec![0; reader.output_buffer_size()];
+        let frame = reader.next_frame(&mut buf).ok()?;
+        if frame.bit_depth != BitDepth::Eight {
+            return None;
+        }
+        let px = &buf[..frame.buffer_size()];
+        // Alpha over a white page: c * a + 255 * (1 - a), rounded.
+        let over_white = |c: u8, a: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a)) + 127) / 255) as u8;
+        let (components, raw): (u8, Vec<u8>) = match frame.color_type {
+            ColorType::Grayscale => (1, px.to_vec()),
+            ColorType::Rgb => (3, px.to_vec()),
+            ColorType::GrayscaleAlpha => (1, px.as_chunks::<2>().0.iter().map(|p| over_white(p[0], p[1])).collect()),
+            ColorType::Rgba => (
+                3,
+                px.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .flat_map(|p| [over_white(p[0], p[3]), over_white(p[1], p[3]), over_white(p[2], p[3])])
+                    .collect(),
+            ),
+            ColorType::Indexed => return None,
+        };
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&raw).ok()?;
+        let stream = z.finish().ok()?;
+        Some(Image { bytes, content_type: "image/png", width, height, components, stream, filter: "/FlateDecode" })
+    }
 }
 
 #[derive(Default)]
 pub struct Doc {
     pages: Vec<String>,
-    image: Option<Jpeg>,
+    image: Option<Image>,
 }
 
 impl Doc {
@@ -198,10 +266,10 @@ impl Doc {
 
     /// Draw the document's image (the logo) fitted inside the box, keeping its proportions.
     /// Returns the drawn width. Only one image per document.
-    pub fn image(&mut self, jpeg: &Jpeg, x: f32, y: f32, max_w: f32, max_h: f32) -> f32 {
-        let scale = (max_w / jpeg.width as f32).min(max_h / jpeg.height as f32);
-        let (w, h) = (jpeg.width as f32 * scale, jpeg.height as f32 * scale);
-        self.image = Some(jpeg.clone());
+    pub fn image(&mut self, img: &Image, x: f32, y: f32, max_w: f32, max_h: f32) -> f32 {
+        let scale = (max_w / img.width as f32).min(max_h / img.height as f32);
+        let (w, h) = (img.width as f32 * scale, img.height as f32 * scale);
+        self.image = Some(img.clone());
         let op = format!("q {w:.2} 0 0 {h:.2} {x:.2} {:.2} cm /Im1 Do Q\n", PAGE_H - y - h);
         self.ops().push_str(&op);
         w
@@ -243,13 +311,14 @@ impl Doc {
                 // Adobe CMYK JPEGs are stored inverted.
                 let decode = if img.components == 4 { " /Decode [1 0 1 0 1 0 1 0]" } else { "" };
                 let mut obj = format!(
-                    "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {space} /BitsPerComponent 8 /Filter /DCTDecode{decode} /Length {} >>\nstream\n",
+                    "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {space} /BitsPerComponent 8 /Filter {}{decode} /Length {} >>\nstream\n",
                     img.width,
                     img.height,
-                    img.bytes.len()
+                    img.filter,
+                    img.stream.len()
                 )
                 .into_bytes();
-                obj.extend_from_slice(&img.bytes);
+                obj.extend_from_slice(&img.stream);
                 obj.extend_from_slice(b"\nendstream");
                 objects.push(obj);
             }
@@ -291,7 +360,7 @@ impl Doc {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -311,9 +380,41 @@ mod tests {
         let mut j = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00];
         j.extend([0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0x02, 0x00, 0x03, 0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         j.extend([0xFF, 0xD9]);
-        let p = Jpeg::parse(j).unwrap();
-        assert_eq!((p.width, p.height, p.components), (3, 2, 3));
-        assert!(Jpeg::parse(b"\x89PNG".to_vec()).is_none());
+        let p = Image::parse(j).unwrap();
+        assert_eq!((p.width, p.height, p.components, p.content_type), (3, 2, 3, "image/jpeg"));
+        assert!(Image::parse(b"\x89PNG".to_vec()).is_none());
+    }
+
+    /// A 2x1 RGBA PNG: one opaque red pixel, one fully transparent black pixel.
+    pub(crate) fn transparent_png() -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut out, 2, 1);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&[255, 0, 0, 255, 0, 0, 0, 0]).unwrap();
+        }
+        out
+    }
+
+    #[test]
+    fn transparent_png_prints_on_white() {
+        use std::io::Read;
+        let img = Image::parse(transparent_png()).unwrap();
+        assert_eq!((img.width, img.height, img.components, img.content_type, img.filter), (2, 1, 3, "image/png", "/FlateDecode"));
+        let mut raw = Vec::new();
+        flate2::read::ZlibDecoder::new(&img.stream[..]).read_to_end(&mut raw).unwrap();
+        // Red stays red; the transparent pixel is white, not black.
+        assert_eq!(raw, [255, 0, 0, 255, 255, 255]);
+        let mut d = Doc::new();
+        d.image(&img, 40.0, 40.0, 100.0, 50.0);
+        let pdf = d.finish(|p, n| format!("{p}/{n}"));
+        assert!(String::from_utf8_lossy(&pdf).contains("/Filter /FlateDecode /Length"));
+        // Broken or oversized PNGs are refused, not half-drawn.
+        let mut broken = transparent_png();
+        broken.truncate(30);
+        assert!(Image::parse(broken).is_none());
     }
 
     #[test]
