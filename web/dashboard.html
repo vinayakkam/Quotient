@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Styles load from the HTML, so a page stays readable even if a script fails. -->
+    <link rel="stylesheet" href="/src/theme.css" />
+    <link rel="stylesheet" href="/src/shell.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Quotient" />
+    <title>Dashboard · Quotient</title>
+    <style>
+      .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); margin-top: var(--space-4); }
+      @media (max-width: 900px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      .kpi { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); }
+      .kpi .label { font-size: 13px; color: var(--muted); }
+      .kpi .value { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; margin: var(--space-1) 0; }
+      .kpi .change { font-size: 13px; }
+      .panels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); margin-top: var(--space-5); align-items: start; }
+      @media (max-width: 1000px) { .panels { grid-template-columns: 1fr; } }
+      .panel { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); min-width: 0; }
+      .panel header { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); margin-bottom: var(--space-3); }
+      .panel h2 { font-size: 16px; margin: 0; }
+      .item { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--border); }
+      .item:first-of-type { border-top: 0; padding-top: 0; }
+      .item .who { font-weight: 600; }
+      .item .side { text-align: right; flex-shrink: 0; }
+      .bubble { max-width: 85%; padding: var(--space-2) var(--space-3); border-radius: var(--radius); margin: var(--space-2) 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+      .bubble.in { background: var(--surface); }
+      .bubble.out { margin-left: auto; border: 1px solid var(--border); }
+      .empty { color: var(--muted); font-size: 14px; }
+      #flash { min-height: 1.5em; }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Pages"><a href="/dashboard.html" aria-current="page">Dashboard</a><a href="/owner.html">Owner</a><a href="/chat.html">Customer chat</a><a href="/catalog.html">Catalog</a><a href="/">Settings</a></nav>
+    <h1>Dashboard</h1>
+    <p class="meta">Your shop at a glance. <span id="updated"></span></p>
+    <p id="flash" role="status"></p>
+
+    <section aria-label="Today" class="kpis" id="kpis"></section>
+
+    <div class="panels">
+      <section class="panel" aria-labelledby="pending-h">
+        <header><h2 id="pending-h">Pending approvals</h2><a href="/owner.html#approvals-h">View all</a></header>
+        <div id="pending"></div>
+      </section>
+      <section class="panel" aria-labelledby="chat-h">
+        <header><h2 id="chat-h">Customer chat</h2><a href="/chat.html">Open chat</a></header>
+        <div id="chat"></div>
+      </section>
+      <section class="panel" aria-labelledby="activity-h">
+        <header><h2 id="activity-h">Shop activity</h2><a href="/owner.html#audit-h">View audit log</a></header>
+        <div id="activity"></div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/dashboard.ts"></script>
+  </body>
+</html>

@@ -3,7 +3,7 @@
   "name": "Quotient",
   "short_name": "Quotient",
   "description": "AI operations copilot for your shop: enquiries, quotes, approvals, orders.",
-  "start_url": "/owner.html",
+  "start_url": "/dashboard.html",
   "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
