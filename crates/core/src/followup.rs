@@ -8,6 +8,8 @@ use sqlx::sqlite::SqlitePool;
 use crate::DbError;
 use crate::approval::{self, ActionType};
 use crate::audit::{self, Actor};
+use crate::chat::{self, Attachments, ChatMessage};
+use crate::payment::{self, Payee};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
 pub struct Followup {
@@ -149,6 +151,82 @@ pub async fn draft_due(pool: &SqlitePool) -> Result<Vec<Drafted>, DbError> {
     Ok(out)
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum ReminderError {
+    #[error("approval {0} not found")]
+    NotFound(i64),
+    #[error("approval {0} is not an approved payment reminder")]
+    NotApprovedReminder(i64),
+    #[error("reminder for follow-up {0} was already sent or closed")]
+    Closed(i64),
+    #[error(transparent)]
+    Db(#[from] DbError),
+}
+
+/// Send an approved (or edited) reminder to the customer's chat, with the UPI link and
+/// QR when the shop's UPI id is set, and mark its follow-up `sent`. Sends at most once.
+pub async fn send_reminder(
+    pool: &SqlitePool,
+    approval_id: i64,
+    payee: Option<&Payee>,
+) -> Result<ChatMessage, ReminderError> {
+    let a = approval::get_approval(pool, approval_id)
+        .await?
+        .ok_or(ReminderError::NotFound(approval_id))?;
+    let p = &a.payload;
+    let (Some(followup_id), Some(order_id), Some(customer_id), Some(text)) = (
+        p["followup_id"].as_i64(),
+        p["order_id"].as_i64(),
+        p["customer_id"].as_i64(),
+        p["customer_message"].as_str(),
+    ) else {
+        return Err(ReminderError::NotApprovedReminder(approval_id));
+    };
+    if a.action_type != "reminder" || !matches!(a.status.as_str(), "approved" | "edited") {
+        return Err(ReminderError::NotApprovedReminder(approval_id));
+    }
+    // Claim the follow-up first so a double click cannot send twice.
+    let claimed = sqlx::query("UPDATE followups SET status = 'sent' WHERE id = ? AND status = 'drafted'")
+        .bind(followup_id)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    if claimed == 0 {
+        return Err(ReminderError::Closed(followup_id));
+    }
+
+    let mut files = Attachments::default();
+    let mut body = text.to_owned();
+    if let Some(payee) = payee
+        && let Ok(link) = payment::create_payment_link(pool, order_id, payee).await
+    {
+        files.upi_url = Some(link.upi_url);
+        files.qr_url = Some(format!("/api/orders/{order_id}/payment-qr.svg"));
+        body.push_str("\nPay by UPI with the link or QR code below.");
+    }
+    let enquiry_id = p["enquiry_id"].as_i64();
+    let msg = match chat::add_outbound(pool, customer_id, &body, enquiry_id, &files).await {
+        Ok(m) => m,
+        Err(e) => {
+            // Not sent after all: put the follow-up back so it can be retried.
+            sqlx::query("UPDATE followups SET status = 'drafted' WHERE id = ?")
+                .bind(followup_id)
+                .execute(pool)
+                .await?;
+            return Err(e.into());
+        }
+    };
+    let details = json!({
+        "followup_id": followup_id,
+        "order_id": order_id,
+        "approval_id": approval_id,
+        "message_id": msg.id,
+        "upi_url": files.upi_url,
+    });
+    audit::record(pool, Actor::System, "followup.sent", &details).await?;
+    Ok(msg)
+}
+
 pub async fn list_for_order(pool: &SqlitePool, order_id: i64) -> Result<Vec<Followup>, DbError> {
     sqlx::query_as(
         "SELECT id, order_id, due_at, status FROM followups WHERE order_id = ? ORDER BY id",
@@ -242,6 +320,37 @@ pub(crate) mod tests {
         approval::decide(&pool, approval_id, reason).await.unwrap();
         let f = list_for_order(&pool, order).await.unwrap();
         assert_eq!(f[1].status, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn approved_reminder_is_sent_once_with_upi_link() {
+        let (pool, order) = with_order("fu-send").await;
+        schedule_followup(&pool, order, 0).await.unwrap();
+        let [Drafted::Reminder { followup_id, approval_id }] = draft_due(&pool).await.unwrap()[..]
+        else {
+            panic!()
+        };
+        // Not approved yet.
+        assert!(matches!(
+            send_reminder(&pool, approval_id, None).await,
+            Err(ReminderError::NotApprovedReminder(_))
+        ));
+        approval::decide(&pool, approval_id, approval::Decision::Approve { note: None })
+            .await
+            .unwrap();
+        let payee = Payee { vpa: "shop@okaxis".into(), name: "Shop".into() };
+        let msg = send_reminder(&pool, approval_id, Some(&payee)).await.unwrap();
+        assert!(msg.text.starts_with("Hi Ramesh Patil,") && msg.text.contains("Pay by UPI"));
+        assert!(msg.upi_url.as_deref().unwrap().starts_with("upi://pay?pa=shop@okaxis&"));
+        assert_eq!(msg.qr_url.as_deref(), Some(format!("/api/orders/{order}/payment-qr.svg").as_str()));
+        assert_eq!(list_for_order(&pool, order).await.unwrap()[0].status, "sent");
+        assert_eq!(audit::list(&pool, 1).await.unwrap()[0].action, "followup.sent");
+
+        assert!(matches!(
+            send_reminder(&pool, approval_id, Some(&payee)).await,
+            Err(ReminderError::Closed(f)) if f == followup_id
+        ));
+        assert!(matches!(send_reminder(&pool, 999, None).await, Err(ReminderError::NotFound(999))));
     }
 
     #[tokio::test]

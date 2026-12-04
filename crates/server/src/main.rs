@@ -11,12 +11,14 @@ use quotient_core::{
     audit::{self, AuditEntry},
     metrics::{self, Metrics},
     payment::{self, Payee, PaymentError, PaymentLink},
-    pdf, settings,
+    followup, pdf, settings,
     order::{Order, OrderError},
 };
 use serde_json::json;
 
 mod chat;
+#[cfg(test)]
+mod e2e;
 mod enquiries;
 mod settings_api;
 mod scheduler;
@@ -49,15 +51,21 @@ async fn main() {
         tracing::warn!("payment links disabled until a shop UPI id is set (settings panel or SHOP_UPI_ID)");
     }
     tokio::spawn(scheduler::run(db.clone(), scheduler::Config::from_env()));
-    let app = app(db.clone())
-        .merge(payment_router(db.clone(), None))
-        .merge(settings_api::router(db.clone()))
-        .merge(enquiries::router(db.clone(), None))
-        .merge(chat::router(db, None));
+    let app = router(db, None);
     // Peer addresses let /api/settings refuse requests from other machines.
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .await
         .expect("server error");
+}
+
+/// Every API route. `llm` is a fixed model client for tests; `None` reads the Groq key
+/// from settings on each request. The shop's UPI id is likewise read from settings.
+fn router(db: SqlitePool, llm: Option<quotient_agent::Client>) -> Router {
+    app(db.clone())
+        .merge(payment_router(db.clone(), None))
+        .merge(settings_api::router(db.clone()))
+        .merge(enquiries::router(db.clone(), llm.clone()))
+        .merge(chat::router(db, llm))
 }
 
 fn app(db: SqlitePool) -> Router {
@@ -247,6 +255,13 @@ async fn decide(
         && let Err(e) = quotient_agent::on_decision(&db, id, settings::payee(&db).await?.as_ref()).await
     {
         tracing::warn!("approval {id}: follow-up after decision failed: {e}");
+    }
+    // An approved or edited payment reminder goes to the customer's chat.
+    if decided.action_type == "reminder"
+        && matches!(decided.status.as_str(), "approved" | "edited")
+        && let Err(e) = followup::send_reminder(&db, id, settings::payee(&db).await?.as_ref()).await
+    {
+        tracing::warn!("approval {id}: sending the reminder failed: {e}");
     }
     Ok(Json(decided))
 }
