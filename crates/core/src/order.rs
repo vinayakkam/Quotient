@@ -120,6 +120,37 @@ pub async fn order_for_quote(pool: &SqlitePool, quote_id: i64) -> Result<Option<
     .await
 }
 
+/// An order with what the owner needs to see it at a glance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct OrderSummary {
+    pub id: i64,
+    pub quote_id: i64,
+    pub enquiry_id: i64,
+    pub customer_id: i64,
+    pub customer_name: String,
+    pub total_paise: i64,
+    pub status: String,
+    pub payment_status: String,
+    pub paid_at: Option<String>,
+    pub created_at: String,
+}
+
+/// Orders newest first, at most `limit`.
+pub async fn list_orders(pool: &SqlitePool, limit: i64) -> Result<Vec<OrderSummary>, DbError> {
+    sqlx::query_as(
+        "SELECT o.id, o.quote_id, q.enquiry_id, c.id AS customer_id, c.name AS customer_name,
+                q.total_paise, o.status, o.payment_status, o.paid_at, o.created_at
+         FROM orders o
+         JOIN quotes q ON q.id = o.quote_id
+         JOIN enquiries e ON e.id = q.enquiry_id
+         JOIN customers c ON c.id = e.customer_id
+         ORDER BY o.id DESC LIMIT ?",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +192,20 @@ mod tests {
         let again = create_order(&pool, q.id).await;
         assert!(matches!(again, Err(OrderError::AlreadyOrdered { order_id, .. }) if order_id == order.id));
         assert_eq!(check_stock(&pool, 1).await.unwrap(), Some(100));
+    }
+
+    #[tokio::test]
+    async fn list_orders_newest_first_with_customer_and_total() {
+        let pool = seeded("order-list").await;
+        let q1 = create_quote(&pool, 1, &[line(1, 20)]).await.unwrap();
+        let q2 = create_quote(&pool, 5, &[line(7, 1)]).await.unwrap(); // enquiry 5: Harpreet Singh
+        let o1 = create_order(&pool, q1.id).await.unwrap();
+        let o2 = create_order(&pool, q2.id).await.unwrap();
+        let list = list_orders(&pool, 10).await.unwrap();
+        assert_eq!(list.iter().map(|o| o.id).collect::<Vec<_>>(), [o2.id, o1.id]);
+        assert_eq!((list[0].customer_name.as_str(), list[0].total_paise), ("Harpreet Singh", 944));
+        assert_eq!((list[1].customer_name.as_str(), list[1].total_paise), ("Ramesh Patil", 424_800));
+        assert_eq!(list_orders(&pool, 1).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

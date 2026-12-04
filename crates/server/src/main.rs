@@ -12,7 +12,7 @@ use quotient_core::{
     metrics::{self, Metrics},
     payment::{self, Payee, PaymentError, PaymentLink},
     followup, pdf, settings,
-    order::{Order, OrderError},
+    order::{self, Order, OrderError, OrderSummary},
 };
 use serde_json::json;
 
@@ -78,6 +78,7 @@ fn app(db: SqlitePool) -> Router {
         .route("/api/approvals/{id}/decision", post(decide))
         .route("/api/audit", get(audit_log))
         .route("/api/quotes/{id}/pdf", get(quote_pdf))
+        .route("/api/orders", get(list_orders))
         .route("/api/orders/{id}/paid", post(mark_paid))
         .route("/api/metrics", get(get_metrics))
         .with_state(db)
@@ -197,6 +198,15 @@ async fn payment_qr(
 ) -> Result<Response, ApiError> {
     let link = link_for(&db, &payee, id).await?;
     Ok(([(header::CONTENT_TYPE, "image/svg+xml")], link.qr_svg).into_response())
+}
+
+/// Orders newest first, for the owner page. `?limit=` defaults to 100, capped at 500.
+async fn list_orders(
+    State(db): State<SqlitePool>,
+    Query(q): Query<AuditQuery>,
+) -> Result<Json<Vec<OrderSummary>>, ApiError> {
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    Ok(Json(order::list_orders(&db, limit).await?))
 }
 
 #[derive(serde::Deserialize)]
@@ -399,6 +409,10 @@ mod tests {
         let (s, body) = call(&app, "POST", &paid, Some(json!({"reference": 5}))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
         assert!(body["error"].is_string());
+
+        let (s, orders) = call(&app, "GET", "/api/orders?limit=5", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!((orders[0]["id"].clone(), orders[0]["payment_status"].clone()), (json!(order_id), json!("paid")));
 
         // Metrics reflect this run: one paid order, approvals decided.
         let (s, m) = call(&app, "GET", "/api/metrics", None).await;

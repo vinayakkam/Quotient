@@ -1,0 +1,280 @@
+// Owner pages (P2/T14): metrics, approval queue, orders and audit log. Polls so new drafts appear without a reload.
+// All text is set with textContent, never innerHTML.
+
+type Approval = {
+  id: number;
+  action_type: string;
+  payload: Record<string, unknown>;
+  status: string;
+  owner_note: string | null;
+  created_at: string;
+};
+
+const flash = document.querySelector<HTMLParagraphElement>("#flash")!;
+const approvalsEl = document.querySelector<HTMLDivElement>("#approvals")!;
+const POLL_MS = 5000;
+
+const LABELS: Record<string, string> = {
+  send_quote: "Send quote",
+  reminder: "Payment reminder",
+  discount: "Discount",
+  payment_link: "Payment link",
+};
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data as T;
+}
+
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+export function say(text: string, kind: "ok" | "error") {
+  flash.textContent = text;
+  flash.className = kind;
+}
+
+export function rupees(paise: unknown): string {
+  const p = typeof paise === "number" ? paise : 0;
+  return `Rs ${(p / 100).toFixed(2)}`;
+}
+
+/// Refresh hooks for the other sections, so a decision updates everything at once.
+export const refreshers: Array<() => Promise<void>> = [];
+
+async function refreshAll() {
+  await Promise.all(refreshers.map((r) => r().catch((e) => say((e as Error).message, "error"))));
+}
+
+/// While the owner is typing an edit or a reason, polling must not redraw the queue.
+let busy = false;
+
+async function decide(id: number, decision: Record<string, unknown>, done: string) {
+  try {
+    await api(`/api/approvals/${id}/decision`, { method: "POST", body: JSON.stringify(decision) });
+    say(done, "ok");
+  } catch (err) {
+    say(`Approval ${id}: ${(err as Error).message}`, "error");
+  }
+  busy = false;
+  await refreshAll();
+}
+
+function card(a: Approval): HTMLElement {
+  const box = el("article", "card");
+  const total = (a.payload.quote as Record<string, unknown> | undefined)?.total_paise ?? a.payload.amount_paise;
+  box.append(el("h3", undefined, `${LABELS[a.action_type] ?? a.action_type} #${a.id}${total !== undefined ? ` · ${rupees(total)}` : ""}`));
+  box.append(el("div", "meta", `Requested ${a.created_at} UTC`));
+  const text = a.payload.customer_message ?? a.payload.summary;
+  box.append(el("div", "text", typeof text === "string" ? text : JSON.stringify(a.payload, null, 2)));
+
+  const row = el("div", "row");
+  const approve = el("button", undefined, "Approve");
+  const edit = el("button", undefined, "Edit");
+  const reject = el("button", undefined, "Reject");
+  row.append(approve, edit, reject);
+  box.append(row);
+
+  approve.addEventListener("click", () => decide(a.id, { decision: "approve" }, `Approved #${a.id}.`));
+
+  edit.addEventListener("click", () => {
+    busy = true;
+    row.replaceChildren();
+    const label = el("label", "meta", "Edit the details (JSON). For a quote, change lines[].qty or unit_price_paise; for a reminder, customer_message.");
+    const area = el("textarea");
+    area.id = `edit-${a.id}`;
+    label.htmlFor = area.id;
+    area.value = JSON.stringify(a.payload, null, 2);
+    const note = el("input");
+    note.placeholder = "Note (optional)";
+    note.setAttribute("aria-label", "Note");
+    const save = el("button", undefined, "Save edit");
+    const cancel = el("button", undefined, "Cancel");
+    box.append(label, area);
+    row.append(note, save, cancel);
+    area.focus();
+    save.addEventListener("click", () => {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(area.value);
+      } catch {
+        say("The edit is not valid JSON.", "error");
+        return;
+      }
+      decide(a.id, { decision: "edit", payload, note: note.value || undefined }, `Edited #${a.id}.`);
+    });
+    cancel.addEventListener("click", () => {
+      busy = false;
+      refreshAll();
+    });
+  });
+
+  reject.addEventListener("click", () => {
+    busy = true;
+    row.replaceChildren();
+    const reason = el("input");
+    reason.placeholder = "Reason (required)";
+    reason.setAttribute("aria-label", "Reason for rejecting");
+    const confirm = el("button", undefined, "Confirm reject");
+    const cancel = el("button", undefined, "Cancel");
+    row.append(reason, confirm, cancel);
+    reason.focus();
+    confirm.addEventListener("click", () => {
+      if (!reason.value.trim()) {
+        say("Give a reason to reject.", "error");
+        return;
+      }
+      decide(a.id, { decision: "reject", reason: reason.value }, `Rejected #${a.id}.`);
+    });
+    cancel.addEventListener("click", () => {
+      busy = false;
+      refreshAll();
+    });
+  });
+  return box;
+}
+
+async function loadApprovals() {
+  if (busy) return;
+  const list = await api<Approval[]>("/api/approvals");
+  approvalsEl.replaceChildren(...(list.length ? list.map(card) : [el("p", "meta", "Nothing waiting.")]));
+}
+
+type Order = {
+  id: number;
+  quote_id: number;
+  customer_name: string;
+  total_paise: number;
+  status: string;
+  payment_status: string;
+  paid_at: string | null;
+};
+
+const ordersEl = document.querySelector<HTMLTableSectionElement>("#orders")!;
+
+function td(text: string, cls?: string) {
+  return el("td", cls, text);
+}
+
+function link(href: string, text: string) {
+  const a = el("a", undefined, text);
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener";
+  return a;
+}
+
+function orderRow(o: Order): HTMLTableRowElement {
+  const tr = el("tr");
+  const quote = el("td");
+  quote.append(link(`/api/quotes/${o.quote_id}/pdf`, `PDF #${o.quote_id}`));
+  const pay = el("td");
+  if (o.payment_status === "paid") {
+    pay.textContent = `Paid ${o.paid_at ?? ""}`;
+  } else if (o.status === "cancelled") {
+    pay.textContent = "Cancelled";
+  } else {
+    pay.append(link(`/api/orders/${o.id}/payment-qr.svg`, "UPI QR"), " ");
+    const ref = el("input");
+    ref.placeholder = "UPI ref (optional)";
+    ref.size = 14;
+    ref.setAttribute("aria-label", `UPI reference for order ${o.id}`);
+    const mark = el("button", undefined, "Mark paid");
+    mark.addEventListener("click", async () => {
+      busy = true;
+      try {
+        const body = ref.value.trim() ? { reference: ref.value.trim() } : {};
+        await api(`/api/orders/${o.id}/paid`, { method: "POST", body: JSON.stringify(body) });
+        say(`Order ${o.id} marked paid.`, "ok");
+      } catch (err) {
+        say(`Order ${o.id}: ${(err as Error).message}`, "error");
+      }
+      busy = false;
+      await refreshAll();
+    });
+    // Typing a reference must not be wiped by the next poll.
+    ref.addEventListener("focus", () => (busy = true));
+    ref.addEventListener("blur", () => (busy = false));
+    pay.append(ref, " ", mark);
+  }
+  tr.append(td(`#${o.id}`), td(o.customer_name), td(rupees(o.total_paise), "num"), td(o.status), quote, pay);
+  return tr;
+}
+
+async function loadOrders() {
+  if (busy) return;
+  const list = await api<Order[]>("/api/orders?limit=50");
+  if (!list.length) {
+    const empty = el("td", "meta", "No orders yet.");
+    empty.colSpan = 6;
+    ordersEl.replaceChildren(el("tr"));
+    ordersEl.firstElementChild!.append(empty);
+    return;
+  }
+  ordersEl.replaceChildren(...list.map(orderRow));
+}
+
+type AuditEntry = { id: number; actor: string; action: string; details: unknown; created_at: string };
+const auditEl = document.querySelector<HTMLTableSectionElement>("#audit")!;
+
+async function loadAudit() {
+  const list = await api<AuditEntry[]>("/api/audit?limit=50");
+  auditEl.replaceChildren(
+    ...list.map((e) => {
+      const tr = el("tr");
+      tr.append(td(e.created_at), td(e.actor), td(e.action), td(JSON.stringify(e.details), "details"));
+      return tr;
+    }),
+  );
+}
+
+type Metrics = {
+  time: { enquiries: number; quoted: number; median_ms: number; baseline_minutes: number; saved_minutes: number };
+  actions: { automatic: number; needed_approval: number; approved: number; edited: number; rejected: number; pending: number };
+  recovered: { total: number; substitutes_offered: number; clarifications: number; replanned: number };
+  orders: { total: number; paid: number; paid_paise: number; unpaid_paise: number };
+};
+const metricsEl = document.querySelector<HTMLDivElement>("#metrics")!;
+
+function count(n: number, noun: string) {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+function tile(value: string, label: string) {
+  const t = el("div", "tile");
+  t.append(el("div", "value", value), el("div", "label", label));
+  return t;
+}
+
+async function loadMetrics() {
+  const m = await api<Metrics>("/api/metrics");
+  metricsEl.replaceChildren(
+    tile(`${(m.time.median_ms / 1000).toFixed(1)} s`, `median per enquiry (manual: ${m.time.baseline_minutes} min)`),
+    tile(`${m.time.saved_minutes} min`, `saved on ${m.time.quoted} quoted enquiries`),
+    tile(`${m.actions.automatic}`, "actions done automatically"),
+    tile(
+      `${m.actions.needed_approval}`,
+      `needed you: ${m.actions.approved} approved, ${m.actions.edited} edited, ${m.actions.rejected} rejected, ${m.actions.pending} waiting`,
+    ),
+    tile(
+      `${m.recovered.total}`,
+      `errors recovered (${count(m.recovered.substitutes_offered, "substitute")}, ${count(m.recovered.clarifications, "question")}, ${count(m.recovered.replanned, "re-plan")})`,
+    ),
+    tile(rupees(m.orders.paid_paise), `paid on ${m.orders.paid} of ${m.orders.total} orders; ${rupees(m.orders.unpaid_paise)} unpaid`),
+  );
+}
+
+refreshers.push(loadMetrics, loadApprovals, loadOrders, loadAudit);
+refreshAll();
+setInterval(() => {
+  if (!busy) refreshAll();
+}, POLL_MS);
