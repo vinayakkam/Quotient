@@ -45,3 +45,12 @@ cargo run -p quotient-agent --bin quotient-cli -- --customer 1 "Need 20 PVC pipe
 
 - P1: Vinayak Kamath
 - P2: Kashish R Shetty
+
+## WhatsApp (optional, Twilio sandbox)
+
+1. Expose the server with a tunnel, e.g. `ngrok http 3000`.
+2. In the settings panel (`http://localhost:5173/`) fill in the Twilio account SID, auth token, WhatsApp sender (`whatsapp:+14155238886` for the sandbox) and the tunnel's https URL.
+3. In the Twilio console set the sandbox "When a message comes in" webhook to `<tunnel URL>/api/whatsapp/webhook` (HTTP POST).
+4. Join the sandbox from your phone and send an order. Replies come back on WhatsApp; approved quotes are pushed there with the UPI link.
+
+Requests without a valid Twilio signature are refused. The quote PDF is not attached on WhatsApp (Twilio would need a public URL for it); it stays in the web chat.
