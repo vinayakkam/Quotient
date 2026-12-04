@@ -9,7 +9,9 @@ use quotient_core::{
     SqlitePool,
     approval::{self, Approval, ApprovalError, Decision},
     audit::{self, AuditEntry},
+    activity::{self, Activity},
     dashboard::{self, Dashboard},
+    search,
     metrics::{self, Metrics},
     payment::{self, Payee, PaymentError, PaymentLink},
     followup, pdf, settings,
@@ -100,6 +102,8 @@ fn app(db: SqlitePool) -> Router {
         .route("/api/orders/{id}/paid", post(mark_paid))
         .route("/api/metrics", get(get_metrics))
         .route("/api/dashboard", get(get_dashboard))
+        .route("/api/activity", get(get_activity))
+        .route("/api/search", get(get_search))
         .with_state(db)
 }
 
@@ -263,6 +267,39 @@ async fn get_metrics(State(db): State<SqlitePool>) -> Result<Json<Metrics>, ApiE
 struct DashboardQuery {
     /// The shop's UTC offset in minutes; IST (330) by default.
     tz_offset_minutes: Option<i32>,
+}
+
+#[derive(serde::Deserialize)]
+struct ActivityQuery {
+    limit: Option<i64>,
+    /// Audit id cursor: events older than this one.
+    before: Option<i64>,
+}
+
+/// Shop activity, newest first. `?limit=` 1 to 100 (default 20), `?before=` for the next page.
+async fn get_activity(
+    State(db): State<SqlitePool>,
+    Query(q): Query<ActivityQuery>,
+) -> Result<Json<Vec<Activity>>, ApiError> {
+    Ok(Json(activity::activity(&db, q.limit.unwrap_or(20), q.before).await?))
+}
+
+#[derive(serde::Deserialize)]
+struct SearchQuery {
+    #[serde(default)]
+    q: String,
+    limit: Option<i64>,
+}
+
+/// Search enquiries, orders, customers and products. `?limit=` per kind, 1 to 20 (default 5).
+async fn get_search(
+    State(db): State<SqlitePool>,
+    Query(q): Query<SearchQuery>,
+) -> Result<Json<search::Results>, ApiError> {
+    if q.q.chars().count() > 100 {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "search is limited to 100 characters".into()));
+    }
+    Ok(Json(search::search(&db, &q.q, q.limit.unwrap_or(5)).await?))
 }
 
 /// Today's KPIs against yesterday, and the pending approvals count.
@@ -459,6 +496,18 @@ mod tests {
         assert_eq!((orders[0]["id"].clone(), orders[0]["payment_status"].clone()), (json!(order_id), json!("paid")));
 
         // Metrics reflect this run: one paid order, approvals decided.
+        // Activity: the payment is the newest shop event; search finds the order by reference.
+        let (s, feed) = call(&app, "GET", "/api/activity?limit=3", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(feed.as_array().unwrap().len(), 3);
+        assert!(feed.as_array().unwrap().iter().any(|e| e["title"] == "Payment received"));
+        let (s, found) = call(&app, "GET", &format!("/api/search?q=ORD-{order_id}"), None).await;
+        assert_eq!((s, found["orders"][0]["id"].clone()), (StatusCode::OK, json!(order_id)));
+        let (s, found) = call(&app, "GET", "/api/search?q=ramesh", None).await;
+        assert_eq!((s, found["customers"][0]["title"].clone()), (StatusCode::OK, json!("Ramesh Patil")));
+        let long = "x".repeat(101);
+        assert_eq!(call(&app, "GET", &format!("/api/search?q={long}"), None).await.0, StatusCode::BAD_REQUEST);
+
         // Dashboard: one paid order today, nothing yesterday, so no percent change.
         let (s, d) = call(&app, "GET", "/api/dashboard", None).await;
         assert_eq!(s, StatusCode::OK);

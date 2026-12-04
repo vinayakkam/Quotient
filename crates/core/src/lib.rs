@@ -4,6 +4,7 @@ use std::str::FromStr;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
+pub mod activity;
 pub mod approval;
 pub mod audit;
 pub mod catalog;
@@ -20,6 +21,7 @@ pub mod order;
 pub mod payment;
 pub mod pdf;
 pub mod quote;
+pub mod search;
 pub mod settings;
 
 pub use sqlx::Error as DbError;
