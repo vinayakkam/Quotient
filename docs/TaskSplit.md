@@ -4,7 +4,7 @@
 - **P2:** Kashish R Shetty. Data, API, documents, payments, scheduler, metrics.
 
 Rules:
-- Every task has its own branch. Create it from the latest `main` only when you start the task. Merge it into `main` when the task is done.
+- Every task has its own branch. Create it from the latest `main` only when you start the task. When the task is done, push the branch and open a pull request into `main`. Never merge locally. Pull `main` often and rebase your branch on it.
 - Do tasks in ID order. Functionality first; UI tasks come last.
 - Tasks marked *stretch* are done only if time remains.
 
@@ -13,7 +13,7 @@ Rules:
 | ID | Task | Branch | Depends on |
 |---|---|---|---|
 | P1/T1 | Project skeleton: Rust workspace, axum server, TypeScript web client, `.env.example` | `p1/t1-project-skeleton` | — |
-| P1/T2 | Claude API client wrapper with retry and timeout | `p1/t2-llm-client` | P1/T1 |
+| P1/T2 | Groq API client wrapper with retry and timeout | `p1/t2-llm-client` | P1/T1 |
 | P1/T3 | Tool-use agent loop: call model, run tool, return result, repeat | `p1/t3-agent-loop` | P1/T2 |
 | P1/T4 | `parse_enquiry` with structured output and schema validation | `p1/t4-parse-enquiry` | P1/T3 |
 | P1/T5 | Wire tool definitions to P2's DB functions | `p1/t5-tool-wiring` | P1/T3, P2/T3, P2/T4 |
