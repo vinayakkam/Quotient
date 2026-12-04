@@ -45,7 +45,22 @@
         <div class="tabs" role="tablist" aria-label="Sign in or create a shop">
           <button role="tab" id="tab-login" aria-selected="true" aria-controls="form-login">Sign in</button>
           <button role="tab" id="tab-signup" aria-selected="false" aria-controls="form-signup" tabindex="-1">Create a shop</button>
+          <button role="tab" id="tab-customer" aria-selected="false" aria-controls="form-customer" tabindex="-1">Customer</button>
         </div>
+
+        <form id="form-customer" role="tabpanel" aria-labelledby="tab-customer" hidden>
+          <p class="hint" id="customer-intro">Sign in with your phone to order from any shop on Quotient.</p>
+          <div id="customer-name-row" hidden>
+            <label for="customer-name">Your name</label>
+            <input id="customer-name" type="text" autocomplete="name" />
+          </div>
+          <label for="customer-phone">Phone with country code</label>
+          <input id="customer-phone" type="tel" autocomplete="tel" required placeholder="+91 98200 11001" />
+          <label for="customer-password">Password</label>
+          <input id="customer-password" type="password" autocomplete="current-password" required />
+          <button class="primary submit" type="submit" id="customer-submit">Sign in</button>
+          <p class="hint"><button type="button" class="ghost" id="customer-switch">New customer? Create an account</button></p>
+        </form>
 
         <form id="form-login" role="tabpanel" aria-labelledby="tab-login">
           <label for="login-email">Email</label>

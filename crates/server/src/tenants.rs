@@ -10,6 +10,15 @@
 //! POST /api/auth/logout
 //! GET  /api/auth/me      {user_id, email, shop_id, shop_name}
 //!
+//! Customers (P1/T42) sign in with their phone and pick a shop from the portal:
+//! POST /api/shopper/signup  {name, phone, password}   customer account, logged in
+//! POST /api/shopper/login   {phone, password}
+//! POST /api/shopper/logout
+//! GET  /api/shopper/me      {id, phone, name}
+//! GET  /api/portal/shops            every shop: {id, name, type, address, has_logo}
+//! GET  /api/portal/shops/{id}/logo  the shop's logo (public)
+//! POST /api/portal/shops/{id}/chat  {path}: the customer's chat link at that shop
+//!
 //! How a request finds its shop:
 //! - /api/c/s{id}-{token}/...       customer chat links (no login; the token is checked)
 //! - /api/s/{id}/whatsapp/...        WhatsApp webhooks (each checks its provider's signature)
@@ -40,6 +49,8 @@ use crate::access::{Authenticated, PublicPath, ShopTag, is_direct_local};
 use crate::limit::RateLimit;
 
 pub const COOKIE: &str = "quotient_session";
+/// Customer login (separate from the owner's: neither cookie works as the other).
+pub const SHOPPER_COOKIE: &str = "quotient_shopper";
 
 #[derive(Clone)]
 pub struct Tenants {
@@ -56,7 +67,9 @@ impl From<AccountError> for ApiError {
         let code = match &e {
             AccountError::BadEmail | AccountError::WeakPassword | AccountError::NoShopName => StatusCode::BAD_REQUEST,
             AccountError::EmailTaken => StatusCode::CONFLICT,
-            AccountError::BadLogin => StatusCode::UNAUTHORIZED,
+            AccountError::BadLogin | AccountError::BadShopperLogin => StatusCode::UNAUTHORIZED,
+            AccountError::BadPhone | AccountError::NoName => StatusCode::BAD_REQUEST,
+            AccountError::PhoneTaken => StatusCode::CONFLICT,
             AccountError::Hash => StatusCode::INTERNAL_SERVER_ERROR,
             AccountError::Db(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -128,25 +141,40 @@ pub fn app(t: Tenants) -> Router {
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout))
         .route("/api/auth/me", get(me))
+        .route("/api/shopper/signup", post(shopper_signup))
+        .route("/api/shopper/login", post(shopper_login))
+        .route("/api/shopper/logout", post(shopper_logout))
+        .route("/api/shopper/me", get(shopper_me))
+        .route("/api/portal/shops", get(portal_shops))
+        .route("/api/portal/shops/{id}/logo", get(portal_logo))
+        .route("/api/portal/shops/{id}/chat", post(portal_chat))
         .fallback(dispatch)
         .with_state(t)
 }
 
-fn cookie_value(headers: &HeaderMap) -> Option<String> {
+fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
-        .find_map(|kv| kv.trim().strip_prefix(&format!("{COOKIE}=")).map(str::to_owned))
+        .find_map(|kv| kv.trim().strip_prefix(&format!("{name}=")).map(str::to_owned))
+}
+
+fn cookie_value(headers: &HeaderMap) -> Option<String> {
+    cookie_named(headers, COOKIE)
 }
 
 /// HttpOnly, SameSite=Lax (no cross-site POSTs carry it), Secure over HTTPS.
-fn session_cookie(headers: &HeaderMap, token: &str, max_age: i64) -> HeaderValue {
+fn named_cookie(headers: &HeaderMap, name: &str, token: &str, max_age: i64) -> HeaderValue {
     let https = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()) == Some("https");
     let secure = if https { "; Secure" } else { "" };
-    HeaderValue::from_str(&format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"))
+    HeaderValue::from_str(&format!("{name}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"))
         .expect("cookie is ASCII")
+}
+
+fn session_cookie(headers: &HeaderMap, token: &str, max_age: i64) -> HeaderValue {
+    named_cookie(headers, COOKIE, token, max_age)
 }
 
 fn json_error(code: StatusCode, msg: &str) -> Response {
@@ -296,6 +324,150 @@ async fn signed_in(t: &Tenants, headers: &HeaderMap) -> Result<Option<accounts::
         Some(token) => Ok(accounts::session(&t.accounts, &token).await?),
         None => Ok(None),
     }
+}
+
+// ---- Customers: phone login and the shop portal (P1/T42) ----
+
+#[derive(Deserialize)]
+struct ShopperSignup {
+    name: String,
+    phone: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+struct ShopperLogin {
+    phone: String,
+    password: String,
+}
+
+fn with_shopper_cookie(headers: &HeaderMap, mut res: Response, token: &str, max_age: i64) -> Response {
+    res.headers_mut().insert(header::SET_COOKIE, named_cookie(headers, SHOPPER_COOKIE, token, max_age));
+    res
+}
+
+async fn shopper_signup(
+    State(t): State<Tenants>,
+    headers: HeaderMap,
+    body: Result<Json<ShopperSignup>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(b) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
+    if !t.login_limit.allow("shopper-signup") {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many sign-ups; wait a minute".into()));
+    }
+    let shopper = accounts::add_shopper(&t.accounts, &b.phone, &b.name, &b.password).await?;
+    let token = accounts::new_shopper_session(&t.accounts, shopper.id).await?;
+    let res = (StatusCode::CREATED, Json(json!(shopper))).into_response();
+    Ok(with_shopper_cookie(&headers, res, &token, accounts::SESSION_DAYS * 86_400))
+}
+
+async fn shopper_login(
+    State(t): State<Tenants>,
+    headers: HeaderMap,
+    body: Result<Json<ShopperLogin>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(b) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
+    // Per phone, so guessing one customer's password is slow without locking others out.
+    let key = quotient_core::customer::normalize_phone(&b.phone).unwrap_or_else(|| b.phone.trim().to_owned());
+    if !t.login_limit.allow(&format!("shopper-login:{key}")) {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many attempts; wait a minute".into()));
+    }
+    let id = accounts::verify_shopper(&t.accounts, &b.phone, &b.password).await?;
+    let token = accounts::new_shopper_session(&t.accounts, id).await?;
+    let me = accounts::shopper_session(&t.accounts, &token).await?;
+    Ok(with_shopper_cookie(&headers, Json(json!(me)).into_response(), &token, accounts::SESSION_DAYS * 86_400))
+}
+
+async fn shopper_logout(State(t): State<Tenants>, headers: HeaderMap) -> Result<Response, ApiError> {
+    if let Some(token) = cookie_named(&headers, SHOPPER_COOKIE) {
+        accounts::end_shopper_session(&t.accounts, &token).await?;
+    }
+    Ok(with_shopper_cookie(&headers, StatusCode::NO_CONTENT.into_response(), "", 0))
+}
+
+async fn shopper(t: &Tenants, headers: &HeaderMap) -> Result<Option<accounts::Shopper>, ApiError> {
+    match cookie_named(headers, SHOPPER_COOKIE) {
+        Some(token) => Ok(accounts::shopper_session(&t.accounts, &token).await?),
+        None => Ok(None),
+    }
+}
+
+const SHOPPER_REQUIRED: &str = "customer login required";
+
+async fn shopper_me(State(t): State<Tenants>, headers: HeaderMap) -> Result<Response, ApiError> {
+    Ok(match shopper(&t, &headers).await? {
+        Some(s) => Json(json!(s)).into_response(),
+        None => json_error(StatusCode::UNAUTHORIZED, SHOPPER_REQUIRED),
+    })
+}
+
+/// Every shop, for the signed-in customer to choose from.
+async fn portal_shops(State(t): State<Tenants>, headers: HeaderMap) -> Result<Response, ApiError> {
+    if shopper(&t, &headers).await?.is_none() {
+        return Ok(json_error(StatusCode::UNAUTHORIZED, SHOPPER_REQUIRED));
+    }
+    let mut out = Vec::new();
+    for s in accounts::shops(&t.accounts).await? {
+        let Ok((db, _)) = t.shop(s.id).await else { continue };
+        let kind = quotient_core::settings::lookup(&db, quotient_core::settings::SHOP_TYPE, "SHOP_TYPE")
+            .await?
+            .map(|(v, _)| v);
+        let address = quotient_core::settings::lookup(&db, quotient_core::settings::SHOP_ADDRESS, "SHOP_ADDRESS")
+            .await?
+            .map(|(v, _)| v);
+        let has_logo = quotient_core::logo::version(&db).await?.is_some();
+        out.push(json!({
+            "id": s.id,
+            "name": s.name,
+            "type": kind.as_deref().map(quotient_core::demo::label),
+            "address": address,
+            "has_logo": has_logo,
+        }));
+    }
+    Ok(Json(json!(out)).into_response())
+}
+
+/// A shop's logo for the portal; public like the shop's name.
+async fn portal_logo(State(t): State<Tenants>, axum::extract::Path(id): axum::extract::Path<i64>) -> Response {
+    let Ok((db, _)) = t.shop(id).await else {
+        return json_error(StatusCode::NOT_FOUND, "no logo");
+    };
+    match quotient_core::logo::get(&db).await {
+        Ok(Some(jpeg)) => (
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "private, no-cache"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            jpeg.bytes,
+        )
+            .into_response(),
+        _ => json_error(StatusCode::NOT_FOUND, "no logo"),
+    }
+}
+
+/// The signed-in customer's chat link at shop `id`: the shop gets (or keeps) a customer
+/// record for the phone, and a link the owner already shared stays valid.
+async fn portal_chat(
+    State(t): State<Tenants>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+) -> Result<Response, ApiError> {
+    let Some(me) = shopper(&t, &headers).await? else {
+        return Ok(json_error(StatusCode::UNAUTHORIZED, SHOPPER_REQUIRED));
+    };
+    if accounts::shop(&t.accounts, id).await?.is_none() {
+        return Err(ApiError(StatusCode::NOT_FOUND, "shop not found".into()));
+    }
+    let (db, _) = t.shop(id).await?;
+    let (customer, _) = quotient_core::customer::find_or_create_by_phone(&db, &me.phone, Some(&me.name))
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "this account's phone number is not valid".into()))?;
+    let token = quotient_core::customer::link_or_new(&db, customer.id)
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "customer not found".into()))?;
+    let public = ShopTag(id).link_token(&token);
+    Ok(Json(json!({ "path": format!("/chat.html?c={public}&from=portal") })).into_response())
 }
 
 /// `/api/c/s3-abc.../rest` -> (3, "/api/c/abc.../rest").

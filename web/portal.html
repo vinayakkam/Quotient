@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/theme.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <title>Shops · Quotient</title>
+    <style>
+      body { max-width: 1100px; }
+      .top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-top: var(--space-2); }
+      .brand { display: flex; align-items: center; gap: var(--space-3); }
+      .brand .mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--strong); color: var(--on-strong); font-family: var(--display); font-weight: 700; font-size: 22px; box-shadow: 3px 3px 0 var(--muted); }
+      .brand h1 { margin: 0; font-size: 24px; }
+      .brand p { margin: 0; }
+      .search { width: 100%; margin: var(--space-5) 0 var(--space-4); }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: var(--space-4); }
+      .shop { display: flex; flex-direction: column; gap: var(--space-2); text-align: left; padding: var(--space-4); border: var(--edge) solid var(--text); border-radius: var(--radius-lg); background: var(--bg); box-shadow: 5px 5px 0 var(--shadow); min-height: 0; font-weight: 400; }
+      .shop:hover { background: var(--surface); }
+      .shop .logo { display: grid; place-items: center; width: 100%; height: 96px; border-radius: var(--radius); background: #fff; border: 1px solid var(--border); overflow: hidden; color: #0a0a0a; }
+      .shop .logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+      .shop .name { font-family: var(--display); font-size: 18px; font-weight: 700; }
+      .shop .open { margin-top: auto; font-weight: 700; }
+      .empty { color: var(--muted); }
+      #msg:empty { display: none; }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">Q</span>
+        <div>
+          <h1 id="hello">Shops</h1>
+          <p class="meta">Pick a shop to chat, get quotes and pay.</p>
+        </div>
+      </div>
+      <button type="button" id="logout">Sign out</button>
+    </header>
+    <label for="find" class="sr-only">Search shops</label>
+    <input id="find" class="search" type="search" placeholder="Search by shop name, type or area" />
+    <p id="msg" role="status"></p>
+    <main class="grid" id="shops" aria-live="polite"><p class="loading">Loading shops...</p></main>
+    <script type="module" src="/src/portal.ts"></script>
+  </body>
+</html>
