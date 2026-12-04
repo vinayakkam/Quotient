@@ -9,6 +9,7 @@ use quotient_core::{
     SqlitePool,
     approval::{self, Approval, ApprovalError, Decision},
     audit::{self, AuditEntry},
+    dashboard::{self, Dashboard},
     metrics::{self, Metrics},
     payment::{self, Payee, PaymentError, PaymentLink},
     followup, pdf, settings,
@@ -98,6 +99,7 @@ fn app(db: SqlitePool) -> Router {
         .route("/api/orders", get(list_orders))
         .route("/api/orders/{id}/paid", post(mark_paid))
         .route("/api/metrics", get(get_metrics))
+        .route("/api/dashboard", get(get_dashboard))
         .with_state(db)
 }
 
@@ -244,13 +246,38 @@ async fn mark_paid(
 }
 
 /// Demo metrics. Manual minutes per enquiry from `METRICS_BASELINE_MINUTES` (default 12).
-async fn get_metrics(State(db): State<SqlitePool>) -> Result<Json<Metrics>, ApiError> {
-    let baseline = std::env::var("METRICS_BASELINE_MINUTES")
+/// Manual minutes per enquiry from `METRICS_BASELINE_MINUTES` (default 12).
+fn baseline_minutes() -> i64 {
+    std::env::var("METRICS_BASELINE_MINUTES")
         .ok()
         .and_then(|v| v.trim().parse::<i64>().ok())
         .filter(|m| *m > 0)
-        .unwrap_or(12);
-    Ok(Json(metrics::metrics(&db, baseline).await?))
+        .unwrap_or(12)
+}
+
+async fn get_metrics(State(db): State<SqlitePool>) -> Result<Json<Metrics>, ApiError> {
+    Ok(Json(metrics::metrics(&db, baseline_minutes()).await?))
+}
+
+#[derive(serde::Deserialize)]
+struct DashboardQuery {
+    /// The shop's UTC offset in minutes; IST (330) by default.
+    tz_offset_minutes: Option<i32>,
+}
+
+/// Today's KPIs against yesterday, and the pending approvals count.
+async fn get_dashboard(
+    State(db): State<SqlitePool>,
+    Query(q): Query<DashboardQuery>,
+) -> Result<Json<Dashboard>, ApiError> {
+    let offset = q.tz_offset_minutes.unwrap_or(dashboard::IST_OFFSET_MINUTES);
+    if !(-720..=840).contains(&offset) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "tz_offset_minutes must be between -720 and 840".into(),
+        ));
+    }
+    Ok(Json(dashboard::dashboard(&db, "now", offset, baseline_minutes()).await?))
 }
 
 /// The quote as `application/pdf`. Shop name, address and GSTIN from settings.
@@ -432,6 +459,15 @@ mod tests {
         assert_eq!((orders[0]["id"].clone(), orders[0]["payment_status"].clone()), (json!(order_id), json!("paid")));
 
         // Metrics reflect this run: one paid order, approvals decided.
+        // Dashboard: one paid order today, nothing yesterday, so no percent change.
+        let (s, d) = call(&app, "GET", "/api/dashboard", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!((d["orders_paid"]["today"].clone(), d["orders_paid"]["change_pct"].clone()), (json!(1), json!(null)));
+        assert_eq!(d["time_saved"]["baseline_minutes"], 12);
+        assert!(d["pending_approvals"].is_i64());
+        let (s, _) = call(&app, "GET", "/api/dashboard?tz_offset_minutes=9999", None).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+
         let (s, m) = call(&app, "GET", "/api/metrics", None).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!((m["orders"]["paid"].clone(), m["time"]["baseline_minutes"].clone()), (json!(1), json!(12)));
