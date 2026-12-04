@@ -1,6 +1,7 @@
 // Customer chat (docs/ui.md): phone-first conversation with the shop. Two modes:
 // - customer link `?c=<token>`: the customer's own chat, full screen, no owner token;
-// - otherwise the owner's simulator, writing as any customer, inside the app shell.
+// - otherwise the owner's simulator, writing as any customer.
+// Both are customer windows: no owner navigation (shell.ts skips this page).
 // Polls the thread so quotes the owner approves show up without a reload.
 // All text is set with textContent, never innerHTML.
 
@@ -286,7 +287,6 @@ select.addEventListener("change", () => {
 });
 
 async function startCustomer() {
-  document.body.classList.add("customer-view");
   document.querySelector<HTMLElement>(".who")!.hidden = true;
   title.textContent = "Loading chat...";
   subtitle.textContent = "";
@@ -316,9 +316,14 @@ document.querySelector("#share")!.addEventListener("click", async () => {
     const r = await api<{ path: string; url: string | null }>(`/api/customers/${id}/link`, { method: "POST" });
     const url = r.url ?? `${location.origin}${r.path}`;
     shareOut.hidden = false;
-    shareOut.textContent = `Link for this customer (old link stopped working): ${url}`;
+    shareOut.textContent = `Link for this customer (old link stopped working): ${url} `;
+    const open = el("a", undefined, "Open as this customer");
+    open.href = `${location.origin}${r.path}`;
+    open.target = "_blank";
+    open.rel = "noopener";
+    shareOut.append(open);
     await navigator.clipboard?.writeText(url).then(
-      () => (shareOut.textContent += " Copied."),
+      () => shareOut.insertBefore(document.createTextNode("Copied. "), open),
       () => {},
     );
   } catch (err) {
@@ -328,7 +333,6 @@ document.querySelector("#share")!.addEventListener("click", async () => {
 
 if (base) {
   startCustomer().catch(() => {
-    document.body.classList.add("customer-view");
     title.textContent = "Chat link not working";
     subtitle.textContent = "";
     status("This chat link does not work. Ask the shop for a new one.", true);
