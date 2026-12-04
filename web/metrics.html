@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Styles load from the HTML, so a page stays readable even if a script fails. -->
+    <link rel="stylesheet" href="/src/theme.css" />
+    <link rel="stylesheet" href="/src/shell.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Quotient" />
+    <title>Metrics · Quotient</title>
+    <style>
+      .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--space-3); margin: var(--space-4) 0; }
+      .tile { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); background: var(--bg); }
+      .tile .v { font-size: 24px; white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+      .tile .sub { color: var(--muted); font-size: 13px; }
+      .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space-4); margin-top: var(--space-3); }
+      .chart { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); background: var(--bg); position: relative; }
+      .chart h3 { margin: 0; font-size: 15px; }
+      .chart .total { color: var(--muted); font-size: 13px; margin-bottom: var(--space-2); }
+      .chart svg { display: block; overflow: visible; }
+      .chart .bar { fill: var(--text); }
+      .chart .hit { fill: transparent; cursor: default; }
+      .chart .hit:focus { outline: none; }
+      .chart g.on .bar, .chart g:focus-within .bar { fill: var(--muted); }
+      .chart .axis { stroke: var(--border); stroke-width: 1; }
+      .chart .tick { fill: var(--muted); font-size: 11px; }
+      .tip { position: absolute; pointer-events: none; background: var(--text); color: var(--bg); border-radius: var(--radius); padding: 4px 8px; font-size: 12px; white-space: nowrap; transform: translate(-50%, -100%); font-variant-numeric: tabular-nums; }
+      .tip[hidden] { display: none; }
+      details { margin-top: var(--space-4); }
+      table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+      th, td { text-align: right; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--border); }
+      th:first-child, td:first-child { text-align: left; }
+      .wide { overflow-x: auto; }
+      #flash { min-height: 1.5em; }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Pages"><a href="/dashboard.html">Dashboard</a><a href="/orders.html">Orders</a><a href="/metrics.html" aria-current="page">Metrics</a><a href="/">Settings</a></nav>
+    <h1>Metrics</h1>
+    <p class="meta">What Quotient did for the shop: time saved, quotes, orders and money in.</p>
+    <p id="flash" role="status"></p>
+
+    <h2 id="totals-h">All time</h2>
+    <div id="tiles" class="tiles" aria-labelledby="totals-h"></div>
+
+    <h2 id="daily-h">Per day</h2>
+    <div class="tabs" role="tablist" aria-label="Days shown">
+      <button type="button" role="tab" data-days="7" aria-selected="false">7 days</button>
+      <button type="button" role="tab" data-days="14" aria-selected="true">14 days</button>
+      <button type="button" role="tab" data-days="30" aria-selected="false">30 days</button>
+    </div>
+    <div id="charts" class="charts" aria-labelledby="daily-h"></div>
+    <details>
+      <summary>Show as a table</summary>
+      <div class="wide"><table id="table"></table></div>
+    </details>
+
+    <script type="module" src="/src/metrics.ts"></script>
+  </body>
+</html>
