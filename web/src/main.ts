@@ -1,3 +1,5 @@
+import "./theme.css";
+
 const statusEl = document.querySelector<HTMLSpanElement>("#status")!;
 const form = document.querySelector<HTMLFormElement>("#settings")!;
 const message = document.querySelector<HTMLParagraphElement>("#message")!;

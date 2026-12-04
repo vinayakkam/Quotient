@@ -1,6 +1,8 @@
 // Owner pages (P2/T14): metrics, approval queue, orders and audit log. Polls so new drafts appear without a reload.
 // All text is set with textContent, never innerHTML.
 
+import "./theme.css";
+
 type Approval = {
   id: number;
   action_type: string;

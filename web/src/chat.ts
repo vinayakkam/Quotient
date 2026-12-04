@@ -1,6 +1,8 @@
 // Customer side of the chat (simulated WhatsApp). Polls the thread so quotes the owner
 // approves show up without a reload. All text is set with textContent, never innerHTML.
 
+import "./theme.css";
+
 type Customer = { id: number; name: string; phone: string | null };
 type Message = {
   id: number;
