@@ -2,16 +2,17 @@
 //!
 //! quotient-cli --enquiry <id>                  quote an existing enquiry
 //! quotient-cli --customer <id> "<message>"     store a new enquiry and quote it
+//! quotient-cli --resume <approval_id>          continue after the owner decided
 //!
-//! Reads GROQ_API_KEY (required) and DATABASE_URL (default sqlite://quotient.db) from env or .env.
+//! Reads GROQ_API_KEY (required, except for --resume) and DATABASE_URL
+//! (default sqlite://quotient.db) from env or .env.
 
 use std::process::ExitCode;
 
-use quotient_agent::{Client, Outcome, draft_quote};
+use quotient_agent::{Client, Outcome, Resumed, draft_quote, resume};
 use quotient_core::enquiry;
 
-const USAGE: &str =
-    "usage:\n  quotient-cli --enquiry <id>\n  quotient-cli --customer <id> \"<message>\"";
+const USAGE: &str = "usage:\n  quotient-cli --enquiry <id>\n  quotient-cli --customer <id> \"<message>\"\n  quotient-cli --resume <approval_id>";
 
 fn rupees(paise: &serde_json::Value) -> String {
     let p = paise.as_i64().unwrap_or(0);
@@ -37,7 +38,6 @@ async fn run() -> Result<(), String> {
             .map_err(|_| format!("not an id: {s}\n{USAGE}"))
     };
 
-    let client = Client::from_env().map_err(|e| e.to_string())?;
     let db_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://quotient.db".into());
     let pool = quotient_core::connect(&db_url)
         .await
@@ -45,13 +45,32 @@ async fn run() -> Result<(), String> {
     quotient_core::seed(&pool)
         .await
         .map_err(|e| e.to_string())?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
-    let enquiry_id = match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
+    if let ["--resume", id] = args.as_slice() {
+        match resume(&pool, id_arg(id)?)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            Resumed::Send {
+                quote_id,
+                customer_message,
+                ..
+            } => {
+                println!("quote {quote_id} approved; message for the customer:\n{customer_message}")
+            }
+            Resumed::Edited {
+                quote_id, payload, ..
+            } => println!("quote {quote_id} edited by owner (re-plan comes in P1/T8):\n{payload}"),
+            Resumed::Rejected {
+                quote_id, reason, ..
+            } => println!("quote {quote_id} rejected: {reason}\nnothing sent; enquiry closed"),
+        }
+        return Ok(());
+    }
+
+    let client = Client::from_env().map_err(|e| e.to_string())?;
+    let enquiry_id = match args.as_slice() {
         ["--enquiry", id] => id_arg(id)?,
         ["--customer", id, message] => enquiry::create_enquiry(&pool, id_arg(id)?, message)
             .await
@@ -68,8 +87,15 @@ async fn run() -> Result<(), String> {
             println!("needs clarification, ask customer:\n  {question}")
         }
         Outcome::NoQuote { summary } => println!("no quote created:\n  {summary}"),
-        Outcome::Quoted { quote, summary } => {
-            println!("draft quote {} (awaiting owner approval)", quote["id"]);
+        Outcome::Quoted {
+            quote,
+            summary,
+            approval_id,
+        } => {
+            println!(
+                "draft quote {} waiting for owner approval {approval_id}",
+                quote["id"]
+            );
             for l in quote["lines"].as_array().into_iter().flatten() {
                 println!(
                     "  {:>5} {:<5} {:<40} {:>14}",
@@ -86,6 +112,10 @@ async fn run() -> Result<(), String> {
                 rupees(&quote["total_paise"])
             );
             println!("agent note:\n  {summary}");
+            println!(
+                "next: owner decides via POST /api/approvals/{approval_id}/decision, then run \
+                 quotient-cli --resume {approval_id}"
+            );
         }
     }
     Ok(())
