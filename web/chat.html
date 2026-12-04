@@ -78,6 +78,26 @@
       @media (max-width: 768px) {
         form.send select { max-width: 76px; }
       }
+      /* Wider screens: the conversation is a framed card in the middle of the page,
+         like the owner pages' cards, instead of a strip that runs edge to edge. */
+      @media (min-width: 769px) {
+        body.customer-view { padding: var(--space-5) var(--space-4); }
+        body.customer-view .chat {
+          height: calc(100dvh - 2 * var(--space-5));
+          max-height: 900px;
+          background: var(--bg);
+          border: var(--edge) solid var(--text);
+          border-radius: var(--radius-lg);
+          box-shadow: 5px 5px 0 var(--shadow);
+          overflow: hidden;
+        }
+        .chat-head { padding: var(--space-4) var(--space-5); }
+        .who, .install-row { padding: var(--space-3) var(--space-5); }
+        #share-out { padding: var(--space-2) var(--space-5) 0; }
+        #thread { padding: var(--space-5); }
+        #state { padding: 4px var(--space-5) 0; }
+        form.send { padding: var(--space-3) var(--space-4); }
+      }
     </style>
   </head>
   <body class="customer-view">
