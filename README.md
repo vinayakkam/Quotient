@@ -22,7 +22,9 @@ cargo run -p quotient-server   # API on http://localhost:3000
 cd web && pnpm install && pnpm dev   # web on http://localhost:5173, proxies /api to :3000
 ```
 
-Pages: `/` settings, `/chat.html` customer chat, `/owner.html` owner view (metrics, approval queue, orders with Mark paid, audit log).
+Pages: `/` settings, `/chat.html` customer chat, `/owner.html` owner view (metrics, approval queue, orders with Mark paid, audit log), `/inventory.html` products, stock and GST, `/database.html` read-only view of every table.
+
+Inventory endpoints (owner only): `GET/POST /api/products`, `GET/PATCH /api/products/{id}` (name, unit, price, GST, category), `POST /api/products/{id}/restock` `{qty, note?}`, `PUT /api/products/{id}/stock` `{stock_qty, reason}`, `PUT /api/categories/{category}/gst` `{gst_rate_bps}`. Read-only database: `GET /api/db`, `GET /api/db/{table}?q=&limit=&offset=` (settings values are never shown). Every change is in the audit log; quotes already drafted keep their prices. These two pages are interim: P2/T23 moves the catalog page into the app shell from `docs/ui.md`.
 
 Check: `curl localhost:3000/api/health` returns `ok`.
 
