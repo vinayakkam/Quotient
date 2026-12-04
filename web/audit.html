@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Styles load from the HTML, so a page stays readable even if a script fails. -->
+    <link rel="stylesheet" href="/src/theme.css" />
+    <link rel="stylesheet" href="/src/shell.css" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Quotient" />
+    <title>Audit log · Quotient</title>
+    <style>
+      .filters { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin: var(--space-3) 0; }
+      .filters select { min-width: 220px; }
+      .day { margin-top: var(--space-5, 24px); }
+      .day h2 { font-size: 15px; color: var(--muted); font-weight: 600; margin: 0 0 var(--space-2); position: sticky; top: 0; background: var(--page, var(--bg)); padding: var(--space-1) 0; }
+      ol.timeline { list-style: none; margin: 0; padding: 0 0 0 var(--space-4); border-left: 1px solid var(--border); }
+      ol.timeline li { position: relative; padding: var(--space-2) 0 var(--space-3) var(--space-3); }
+      ol.timeline li::before { content: ""; position: absolute; left: calc(-1 * var(--space-4) - 4px); top: 14px; width: 7px; height: 7px; border-radius: 50%; background: var(--bg); border: 1px solid var(--text); }
+      ol.timeline li.owner::before { background: var(--text); }
+      .entry-top { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; }
+      .entry-top time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 3.5em; }
+      .entry-top .what { font-weight: 600; }
+      .entry .meta a { margin-right: var(--space-2); }
+      .entry details { margin-top: var(--space-1); }
+      .entry pre { background: var(--surface); padding: var(--space-2); border-radius: var(--radius); overflow-x: auto; font-size: 12px; max-height: 320px; }
+      .empty { color: var(--muted); }
+      #more { margin-top: var(--space-4); }
+      #flash { min-height: 1.5em; }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Pages"><a href="/dashboard.html">Dashboard</a><a href="/metrics.html">Metrics</a><a href="/audit.html" aria-current="page">Audit log</a><a href="/">Settings</a></nav>
+    <h1>Audit log</h1>
+    <p class="meta">Everything the agent, you, your customers and the system did, newest first. Nothing here can be changed.</p>
+    <p id="flash" role="status"></p>
+
+    <div class="filters">
+      <div class="tabs" role="tablist" aria-label="Who acted">
+        <button type="button" role="tab" data-actor="" aria-selected="true">Everyone</button>
+        <button type="button" role="tab" data-actor="agent" aria-selected="false">Agent</button>
+        <button type="button" role="tab" data-actor="owner" aria-selected="false">You</button>
+        <button type="button" role="tab" data-actor="customer" aria-selected="false">Customers</button>
+        <button type="button" role="tab" data-actor="system" aria-selected="false">System</button>
+      </div>
+      <select id="action" aria-label="Action"><option value="">All actions</option></select>
+    </div>
+    <p id="count" class="meta" role="status"></p>
+    <div id="timeline"></div>
+    <button type="button" id="more" hidden>Show older</button>
+
+    <script type="module" src="/src/audit.ts"></script>
+  </body>
+</html>
