@@ -57,7 +57,7 @@ cargo run -p quotient-agent --bin quotient-cli -- --customer 1 "Need 20 PVC pipe
 
 ## Deploy
 
-Everything on Vercel with Turso: [docs/vercel.md](docs/vercel.md). Or the web app on Vercel with the API on the laptop through a tunnel: [docs/deploy.md](docs/deploy.md). Installs as an app on phones.
+On Vercel with Turso: [docs/vercel.md](docs/vercel.md). On a laptop: [docs/deploy.md](docs/deploy.md). Installs as an app on phones.
 
 ## Many shops
 
