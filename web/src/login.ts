@@ -173,10 +173,15 @@ document.querySelector<HTMLFormElement>("#form-customer")!.addEventListener("sub
   );
 });
 
-// Already signed in: go straight on.
-fetch("/api/auth/me").then((r) => {
-  if (r.ok) location.href = next();
-});
+// Already signed in: owners go straight on, customers to their shops. The installed
+// app always opens the dashboard, so a signed-in customer arrives here and must not
+// look signed out.
+fetch("/api/auth/me")
+  .then(async (r) => {
+    if (r.ok) location.href = next();
+    else if ((await fetch("/api/shopper/me")).ok) location.replace("/portal.html");
+  })
+  .catch(() => {});
 
 // Theme toggle at the end of the brand row.
 const toggle = themeButton();
