@@ -545,7 +545,7 @@ pub fn quote_message(quote: &Value) -> String {
         );
     }
     text += &format!(
-        "Subtotal {}, GST {}, Total {}.\nReply YES to confirm the order.",
+        "Subtotal {}, GST {}, Total {}.",
         rupees(&quote["subtotal_paise"]),
         rupees(&quote["tax_paise"]),
         rupees(&quote["total_paise"])
