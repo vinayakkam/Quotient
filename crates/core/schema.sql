@@ -36,7 +36,10 @@ CREATE TABLE IF NOT EXISTS enquiries (
     parsed_json  TEXT,                                    -- NULL until parse_enquiry runs
     status       TEXT    NOT NULL DEFAULT 'new'
                  CHECK (status IN ('new', 'parsed', 'clarifying', 'quoted', 'closed', 'failed')),
-    created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    -- Set when the customer added items to an earlier quotation: approving this
+    -- enquiry's quote replaces that one (order::cancel_for_replacement).
+    replaces_quote_id INTEGER REFERENCES quotes(id)
 );
 CREATE INDEX IF NOT EXISTS idx_enquiries_customer ON enquiries(customer_id, status);
 

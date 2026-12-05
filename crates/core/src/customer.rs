@@ -128,6 +128,19 @@ pub async fn of_quote(pool: &SqlitePool, quote_id: i64) -> Result<Option<i64>, D
     Ok(row.map(|(c,)| c))
 }
 
+/// Quotes sent to this customer (and ones they replaced), newest first; drafts waiting for
+/// the owner are left out.
+pub async fn sent_quote_ids(pool: &SqlitePool, customer_id: i64) -> Result<Vec<i64>, DbError> {
+    let rows: Vec<(i64,)> = crate::db::query_as(
+        "SELECT q.id FROM quotes q JOIN enquiries e ON e.id = q.enquiry_id
+         WHERE e.customer_id = ? AND q.status IN ('sent', 'superseded') ORDER BY q.id DESC",
+    )
+    .bind(customer_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
 /// The customer an order belongs to.
 pub async fn of_order(pool: &SqlitePool, order_id: i64) -> Result<Option<i64>, DbError> {
     let row: Option<(i64,)> = crate::db::query_as(

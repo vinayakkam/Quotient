@@ -66,6 +66,7 @@ impl From<ChannelError> for ApiError {
             | ChannelError::MissingCustomer
             | ChannelError::InvalidPhone(_) => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
             ChannelError::AlreadySent(_) => ApiError(StatusCode::CONFLICT, e.to_string()),
+            ChannelError::CannotAddTo(_) => ApiError(StatusCode::CONFLICT, e.to_string()),
             ChannelError::Db(db) => db.into(),
             ChannelError::Flow(FlowError::Db(db)) => db.into(),
             // Model or Groq failure: the customer's message is stored, the enquiry is `failed`.

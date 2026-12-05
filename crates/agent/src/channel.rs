@@ -59,6 +59,8 @@ pub enum ChannelError {
     MissingCustomer,
     #[error("phone number {0:?} is not valid (8 to 15 digits)")]
     InvalidPhone(String),
+    #[error("quotation {0} cannot take more items (not yours, not sent, paid or cancelled)")]
+    CannotAddTo(i64),
     #[error("quote {0} was already sent")]
     AlreadySent(i64),
     #[error(transparent)]
@@ -78,6 +80,38 @@ pub async fn handle_message(
     customer_id: i64,
     text: &str,
 ) -> Result<ChatReply, ChannelError> {
+    receive(client, pool, customer_id, text, None).await
+}
+
+/// The customer adds items to an unpaid quotation they already have: one new enquiry
+/// carries the earlier items plus the new ones, and approving its quote replaces the
+/// old one (its order is cancelled and its stock released in the same step).
+pub async fn add_to_quote(
+    client: &Client,
+    pool: &SqlitePool,
+    customer_id: i64,
+    quote_id: i64,
+    text: &str,
+) -> Result<ChatReply, ChannelError> {
+    let open = customer::of_quote(pool, quote_id).await? == Some(customer_id)
+        && quote::quote_status(pool, quote_id).await?.as_deref() == Some("sent")
+        && order::order_for_quote(pool, quote_id)
+            .await?
+            .is_none_or(|o| o.payment_status == "unpaid" && o.status != "cancelled");
+    let Some(q) = quote::get_quote(pool, quote_id).await?.filter(|_| open) else {
+        return Err(ChannelError::CannotAddTo(quote_id));
+    };
+    let earlier: Vec<String> = q.lines.iter().map(|l| format!("{} {} {}", l.qty, l.unit, l.name)).collect();
+    receive(client, pool, customer_id, text, Some((quote_id, earlier.join(", ")))).await
+}
+
+async fn receive(
+    client: &Client,
+    pool: &SqlitePool,
+    customer_id: i64,
+    text: &str,
+    adds_to: Option<(i64, String)>,
+) -> Result<ChatReply, ChannelError> {
     let text = text.trim();
     if text.is_empty() {
         return Err(ChannelError::EmptyMessage);
@@ -92,6 +126,11 @@ pub async fn handle_message(
         .await?
         .ok_or(ChannelError::UnknownCustomer(customer_id))?;
 
+    if let Some((quote_id, earlier)) = adds_to {
+        let shown = format!("Add to quotation #{quote_id}: {text}");
+        let raw = format!("{earlier}, and also {text}");
+        return quote_enquiry(client, pool, customer_id, &shown, &raw, Some(quote_id)).await;
+    }
     let clarifying = enquiry::open_clarifying(pool, customer_id).await?;
     // Same request again while its quote is still open: point to it instead of quoting twice.
     if clarifying.is_none()
@@ -114,14 +153,32 @@ pub async fn handle_message(
             state: ChatState::AwaitingApproval,
         });
     }
-    let raw = match clarifying {
+    let (raw, replaces) = match clarifying {
         Some(prev) => {
             enquiry::update_enquiry(pool, prev.id, "closed", None).await?;
-            format!("{}\nCustomer answer: {text}", prev.raw_text)
+            // An answer to a question about added items still replaces that quotation.
+            let replaces = enquiry::replaces(pool, prev.id).await?;
+            (format!("{}\nCustomer answer: {text}", prev.raw_text), replaces)
         }
-        None => text.to_owned(),
+        None => (text.to_owned(), None),
     };
-    let enquiry_id = enquiry::create_enquiry(pool, customer_id, &raw).await?;
+    quote_enquiry(client, pool, customer_id, text, &raw, replaces).await
+}
+
+/// New enquiry from `raw`, the customer's message `shown` in the chat, then a draft quote
+/// (or a question) and the reply.
+async fn quote_enquiry(
+    client: &Client,
+    pool: &SqlitePool,
+    customer_id: i64,
+    text: &str,
+    raw: &str,
+    replaces: Option<i64>,
+) -> Result<ChatReply, ChannelError> {
+    let enquiry_id = enquiry::create_enquiry(pool, customer_id, raw).await?;
+    if let Some(old) = replaces {
+        enquiry::set_replaces(pool, enquiry_id, old).await?;
+    }
     chat::add_message(pool, customer_id, Direction::In, text, Some(enquiry_id)).await?;
     let details = json!({ "customer_id": customer_id, "enquiry_id": enquiry_id, "text": text });
     audit::record(pool, Actor::Customer, "chat.received", &details).await?;
@@ -336,6 +393,37 @@ mod tests {
         let thread = chat::list_messages(&pool, 3).await.unwrap();
         let dirs: Vec<_> = thread.iter().map(|m| m.direction.as_str()).collect();
         assert_eq!(dirs, ["in", "out", "in", "out"]);
+    }
+
+    #[tokio::test]
+    async fn adding_items_to_a_sent_quote_asks_for_the_whole_order() {
+        let pool = seeded("add-to").await;
+        let e = enquiry::create_enquiry(&pool, 3, "2 garden hose").await.unwrap(); // enquiry 7
+        let line = quotient_core::quote::LineInput { product_id: 5, qty: 2, unit_price_paise: None };
+        let q = quote::create_quote(&pool, e, &[line]).await.unwrap().id;
+        // Not sent yet, or someone else's: refused before any model call.
+        let (_, idle) = mock_chat(vec![]).await;
+        assert!(matches!(add_to_quote(&idle, &pool, 3, q, "1 tap").await, Err(ChannelError::CannotAddTo(_))));
+        quote::set_quote_status(&pool, q, "sent").await.unwrap();
+        assert!(matches!(add_to_quote(&idle, &pool, 1, q, "1 tap").await, Err(ChannelError::CannotAddTo(_))));
+
+        let parsed = r#"{"items":[{"description":"Garden hose","quantity":7,"unit":"pcs"}],"notes":null,"clarification":null}"#;
+        let (_, client) = mock_chat(vec![
+            answer(parsed),
+            call("a", "create_quote", json!({ "enquiry_id": 8, "lines": [{ "product_id": 5, "qty": 7 }] })),
+            answer("Quoted."),
+        ])
+        .await;
+        let r = add_to_quote(&client, &pool, 3, q, "5 more garden hose").await.unwrap();
+        assert_eq!((r.enquiry_id, r.state), (8, ChatState::AwaitingApproval));
+        let (raw,): (String,) = quotient_core::db::query_as("SELECT raw_text FROM enquiries WHERE id = 8")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(raw.contains("2 ") && raw.ends_with("and also 5 more garden hose"), "{raw}");
+        assert_eq!(enquiry::replaces(&pool, 8).await.unwrap(), Some(q));
+        let shown = chat::list_messages(&pool, 3).await.unwrap();
+        assert!(shown.iter().any(|m| m.text == format!("Add to quotation #{q}: 5 more garden hose")));
     }
 
     #[tokio::test]

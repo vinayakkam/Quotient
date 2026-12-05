@@ -13,7 +13,7 @@ pub mod tools;
 
 pub use agent::{Agent, AgentError, Run, Tool};
 pub use channel::{
-    ChannelError, ChatReply, ChatState, deliver_quote, handle_message, on_decision,
+    ChannelError, ChatReply, ChatState, add_to_quote, deliver_quote, handle_message, on_decision,
     resolve_customer,
 };
 pub use client::{Client, Error};

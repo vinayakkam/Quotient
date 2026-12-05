@@ -34,6 +34,25 @@ pub async fn create_enquiry(
     Ok(id)
 }
 
+/// The quotation this enquiry adds items to, if any.
+pub async fn replaces(pool: &SqlitePool, enquiry_id: i64) -> Result<Option<i64>, DbError> {
+    let row: Option<(Option<i64>,)> = crate::db::query_as("SELECT replaces_quote_id FROM enquiries WHERE id = ?")
+        .bind(enquiry_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.and_then(|(r,)| r))
+}
+
+/// Mark an enquiry as adding items to an earlier quotation of the same customer.
+pub async fn set_replaces(pool: &SqlitePool, enquiry_id: i64, quote_id: i64) -> Result<(), DbError> {
+    crate::db::query("UPDATE enquiries SET replaces_quote_id = ? WHERE id = ?")
+        .bind(quote_id)
+        .bind(enquiry_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn get_enquiry(pool: &SqlitePool, id: i64) -> Result<Option<Enquiry>, DbError> {
     crate::db::query_as(
         "SELECT id, customer_id, raw_text, parsed_json, status FROM enquiries WHERE id = ?",
