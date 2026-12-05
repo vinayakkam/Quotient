@@ -39,7 +39,7 @@
       .msg.in { align-self: flex-end; background: var(--strong); color: var(--on-strong); border-bottom-right-radius: 4px; }
       .msg.out { align-self: flex-start; background: var(--bg); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
       .msg .time { display: block; text-align: right; font-size: 11px; margin-top: 4px; opacity: 0.7; }
-      .files a { display: inline-block; margin: 6px 12px 0 0; }
+      .files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
       /* The QR stays on white in both themes so phones can scan it. */
       .files img { display: block; width: 160px; height: 160px; margin-top: 8px; background: #fff; padding: 6px; border-radius: 6px; }
       .typing { align-self: flex-start; display: flex; gap: 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 16px; border-bottom-left-radius: 4px; background: var(--bg); }
@@ -60,7 +60,7 @@
       .qc-total { display: flex; justify-content: space-between; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--text); font-weight: 800; font-size: 17px; }
       .qc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
       .qc-actions .primary { flex: 1 1 100%; }
-      .qc-actions .meta { margin: 0; font-weight: 600; color: var(--text); }
+      .qc-paid { margin: 12px 0 0; font-weight: 700; }
       .qc-qr { margin-top: 8px; font-size: 13px; }
       .qc-qr summary { cursor: pointer; color: var(--muted); }
       /* The QR stays on white in both themes so phones can scan it. */

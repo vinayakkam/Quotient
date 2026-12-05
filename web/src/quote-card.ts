@@ -41,6 +41,7 @@ export function extraText(text: string): string {
         !/^- /.test(l) &&
         !/^Subtotal /.test(l) &&
         !/^Pay by UPI with the link or QR code below\.?$/.test(l) &&
+        !/^Reply YES to confirm the order\.?$/.test(l) &&
         l.trim() !== "",
     )
     .join("\n");
@@ -102,10 +103,8 @@ function renderQuoteCard(card: HTMLElement, q: QuoteCard, files: Attachments) {
     img.loading = "lazy";
     qr.append(el("summary", "", "Show QR code to scan from another phone"), img);
   }
-  if (q.order?.payment_status === "paid") {
-    actions.append(el("p", "meta", "Payment received. Thank you!"));
-  }
-  card.replaceChildren(head, list, totals, total, actions, ...(qr ? [qr] : []));
+  const paid = q.order?.payment_status === "paid" ? [el("p", "qc-paid", "Payment received. Thank you!")] : [];
+  card.replaceChildren(head, list, totals, total, ...paid, actions, ...(qr ? [qr] : []));
 }
 
 /// The card element, loading its data with `fetchQuote`. Unpaid cards refresh their

@@ -133,8 +133,17 @@ function bubble(m: Message) {
   const b = el("div", `msg ${m.direction}`, m.text);
   if (m.pdf_url || m.upi_url || m.qr_url) {
     const files = el("div", "files");
-    if (m.pdf_url) files.append(link(m.pdf_url, m.pdf_url.endsWith("/invoice.pdf") ? "Tax invoice PDF" : "Quotation PDF"));
-    if (m.upi_url) files.append(link(m.upi_url, "Pay with UPI"));
+    if (m.pdf_url) {
+      const invoice = m.pdf_url.endsWith("/invoice.pdf");
+      const a = link(m.pdf_url, invoice ? "Download tax invoice" : "Quotation PDF");
+      a.className = "button";
+      files.append(a);
+    }
+    if (m.upi_url) {
+      const a = link(m.upi_url, "Pay with UPI");
+      a.className = "button primary";
+      files.append(a);
+    }
     if (m.qr_url) {
       const img = el("img");
       img.src = m.qr_url;
