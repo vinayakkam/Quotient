@@ -81,7 +81,7 @@ Requests without a valid Twilio signature are refused. Every other owner route n
 
 ## Security
 
-- Owners sign in with email and password (Argon2id hashes, session in an HttpOnly, SameSite=Lax cookie); customers of the portal have their own login and cookie, and neither works as the other (`docs/multi-shop.md`). `OWNER_TOKEN` and `ALLOWED_HOSTS` are no longer used.
+- Owners sign in with email and password (Argon2id hashes, session in an HttpOnly, SameSite=Lax cookie); customers of the portal have their own login and cookie, and neither works as the other (`docs/multi-shop.md`).
 - The server listens on `127.0.0.1` by default; `HOST=0.0.0.0` opens it to the network.
 - Each shop has its own database, so no request can reach another shop's data.
 - Open to everyone: `/api/health`, sign-up and login, customer chat links (checked by their token), the WhatsApp webhooks (checked by Meta's or Twilio's signature), and the follow-up cron (checked by `CRON_SECRET`).

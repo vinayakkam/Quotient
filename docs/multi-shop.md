@@ -56,7 +56,7 @@ After the switch:
 - Every owner page sends you there when you are signed out. Sign out is at the bottom
   of the sidebar (phones: More).
 - Settings now belong to the signed-in owner, from any device; the old
-  "this computer only" rule and `OWNER_TOKEN` are no longer used.
+  "this computer only" rule is gone.
 
 ## Customers: phone login and shop portal
 

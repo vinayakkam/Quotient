@@ -103,14 +103,6 @@ pub(crate) fn shop_router(db: SqlitePool, llm: Option<quotient_agent::Client>) -
         .merge(chat::router(db, llm))
 }
 
-/// Single-shop API as before accounts: this machine or the owner token only. Kept for
-/// tests of the shop routes.
-#[cfg(test)]
-fn router(db: SqlitePool, llm: Option<quotient_agent::Client>, guard: access::Guard) -> Router {
-    shop_router(db.clone(), llm)
-        .layer(axum::middleware::from_fn_with_state(guard, access::require_owner))
-        .layer(axum::middleware::from_fn_with_state(access::Hosts::from_env(db), access::check_host))
-}
 
 fn app(db: SqlitePool) -> Router {
     Router::new()
