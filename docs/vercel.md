@@ -29,6 +29,10 @@ turso group tokens create quotient               # TURSO_AUTH_TOKEN: opens every
 turso auth api-tokens mint quotient-vercel       # TURSO_API_TOKEN: lets sign-up create shop databases
 ```
 
+Keep the API next to the data: every query is a network round trip. `vercel.json` runs
+the function in `hnd1` (Tokyo) for a group in `aws-ap-northeast-1`; for a group elsewhere,
+change `regions` to the Vercel region closest to it (for example `bom1` for Mumbai).
+
 ## 2. Import the repository
 
 1. https://vercel.com/new: import the `Quotient` GitHub repository.
