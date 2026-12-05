@@ -258,13 +258,6 @@ function mount() {
   });
 }
 
-/// Shows a pending-approval count now (notify.ts keeps it current by polling).
-export function setNotifyCount(n: number) {
-  for (const c of document.querySelectorAll<HTMLElement>("[data-notify-count]")) {
-    c.hidden = n <= 0;
-    c.textContent = n > 99 ? "99+" : String(n);
-  }
-}
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount);
 else mount();

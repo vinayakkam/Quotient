@@ -14,7 +14,7 @@ export function savedTheme(): Theme {
   }
 }
 
-export function applyTheme(t: Theme) {
+function applyTheme(t: Theme) {
   if (t === "system") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
   try {

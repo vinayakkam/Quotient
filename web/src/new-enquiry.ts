@@ -53,7 +53,7 @@ function outcome(r: Result): HTMLElement[] {
 let dialog: HTMLDialogElement | null = null;
 
 /// Opens the dialog; `onDone` runs after an enquiry was saved (to refresh the page).
-export async function openNewEnquiry(onDone?: () => void) {
+async function openNewEnquiry(onDone?: () => void) {
   dialog?.remove();
   const d = el("dialog", "token-dialog enquiry-dialog");
   dialog = d;

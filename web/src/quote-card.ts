@@ -13,7 +13,7 @@ export type QuoteCard = {
   order: { id: number; status: string; payment_status: string; paid_at: string | null } | null;
 };
 
-export type Attachments = { pdf_url: string | null; upi_url: string | null; qr_url: string | null };
+type Attachments = { pdf_url: string | null; upi_url: string | null; qr_url: string | null };
 
 const INR = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
 export const rupees = (paise: number) => INR.format(paise / 100);
@@ -54,7 +54,7 @@ function payState(q: QuoteCard): { label: string; strong: boolean } {
 }
 
 /// Fill `card` with the quote. `files` are the message's own links (customer-safe URLs).
-export function renderQuoteCard(card: HTMLElement, q: QuoteCard, files: Attachments) {
+function renderQuoteCard(card: HTMLElement, q: QuoteCard, files: Attachments) {
   const head = el("div", "qc-head");
   const state = payState(q);
   head.append(el("strong", "", `Quotation #${q.id}`), el("span", `badge${state.strong ? " strong" : ""}`, state.label));

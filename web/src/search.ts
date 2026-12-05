@@ -15,7 +15,7 @@ const GROUPS: [keyof Omit<Results, "query">, string][] = [
 ];
 
 /// Where a hit opens.
-export function hrefFor(h: Hit): string {
+function hrefFor(h: Hit): string {
   switch (h.kind) {
     case "enquiry":
       return `/enquiries.html?id=${h.id}`;

@@ -12,7 +12,7 @@ import { api, ApiError, el } from "./ui";
 
 export { clearOffline } from "./offline-store";
 
-export type Loaded<T> = { data: T; savedAt: Date | null };
+type Loaded<T> = { data: T; savedAt: Date | null };
 
 /// No connection (fetch rejects with a TypeError), or the shop's server cannot be
 /// reached behind Vercel's proxy (502, 503, 504). Any other answer came from the server.

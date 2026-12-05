@@ -30,7 +30,7 @@ if (location.hash === "#customer") select(tabs[2]);
 /// Only same-site paths, so a crafted ?next= cannot send the owner to another site.
 /// Browsers read "/\\evil.com" like "//evil.com", so the path is resolved and its origin
 /// checked instead of trusting its first characters.
-export function safeNext(n: string, origin = location.origin): string {
+function safeNext(n: string, origin = location.origin): string {
   const fallback = "/dashboard.html";
   if (!n.startsWith("/") || n.includes("\\")) return fallback;
   try {
