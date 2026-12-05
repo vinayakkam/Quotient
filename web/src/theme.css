@@ -259,3 +259,6 @@ tbody tr:hover td { background: var(--surface); }
 .is-stale #content button:not([role="tab"]),
 .is-stale #content a.button { pointer-events: none; opacity: 0.45; }
 .is-stale #kpis > *, .is-stale #content .order { border-style: dashed; }
+
+/* Status lines take no room until they have something to say. */
+#flash:empty { display: none; }
