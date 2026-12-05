@@ -62,6 +62,11 @@ async fn migrate(pool: &SqlitePool) -> Result<(), DbError> {
         ),
         ("products", "hsn", "ALTER TABLE products ADD COLUMN hsn TEXT"),
         (
+            "orders",
+            "payment_method",
+            "ALTER TABLE orders ADD COLUMN payment_method TEXT",
+        ),
+        (
             "enquiries",
             "replaces_quote_id",
             "ALTER TABLE enquiries ADD COLUMN replaces_quote_id INTEGER REFERENCES quotes(id)",
@@ -76,7 +81,7 @@ async fn migrate(pool: &SqlitePool) -> Result<(), DbError> {
     // the indexes on added columns: each statement is a network round trip on Turso.
     let present: Vec<(String,)> = crate::db::query_as(
         "SELECT m.name || '.' || p.name FROM sqlite_master m JOIN pragma_table_info(m.name) p
-         WHERE m.type = 'table' AND m.name IN ('customers', 'products', 'enquiries')",
+         WHERE m.type = 'table' AND m.name IN ('customers', 'products', 'enquiries', 'orders')",
     )
     .fetch_all(pool)
     .await?;

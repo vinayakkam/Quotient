@@ -343,12 +343,16 @@ async fn remind_order(
 
 #[derive(serde::Deserialize)]
 struct PaidBody {
-    /// UPI transaction id (UTR), if the owner has it.
+    /// `upi` (default), `cash` or `card`.
+    #[serde(default)]
+    method: payment::Method,
+    /// UPI transaction id (UTR) or card approval code, if the owner has it.
     #[serde(default)]
     reference: Option<String>,
 }
 
-/// Owner marks the order paid. Body `{}` or `{"reference": "<UTR>"}`; returns the order.
+/// Owner marks the order paid. Body `{}`, `{"method": "cash"}` or
+/// `{"method": "upi", "reference": "<UTR>"}`; returns the order.
 async fn mark_paid(
     State(db): State<SqlitePool>,
     tag: Option<Extension<access::ShopTag>>,
@@ -356,7 +360,8 @@ async fn mark_paid(
     body: Result<Json<PaidBody>, JsonRejection>,
 ) -> Result<Json<Order>, ApiError> {
     let Json(body) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
-    let order = payment::mark_paid(&db, id, body.reference.as_deref()).await?;
+    let reference = if body.method == payment::Method::Cash { None } else { body.reference.as_deref() };
+    let order = payment::mark_paid_by(&db, id, body.method, reference).await?;
     // The payment stands even if the thank-you message cannot be stored.
     match payment::send_receipt(&db, id).await {
         // Also on WhatsApp. Twilio cannot fetch the PDF from this laptop, so the message
@@ -699,12 +704,15 @@ mod tests {
         let (s, body) = call(&app, "POST", &paid, Some(json!({"reference": 5}))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
         assert!(body["error"].is_string());
+        let (s, _) = call(&app, "POST", &paid, Some(json!({"method": "cheque"}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "only upi, cash or card");
 
         // The order was just paid: it is in the paid list, and a reminder is refused.
         let (s, unpaid) = call(&app, "GET", "/api/orders?payment=unpaid", None).await;
         assert_eq!((s, unpaid.as_array().map(Vec::len)), (StatusCode::OK, Some(0)));
         let (_, paid_list) = call(&app, "GET", "/api/orders?payment=paid", None).await;
         assert_eq!(paid_list[0]["id"], json!(order_id));
+        assert_eq!(paid_list[0]["payment_method"], json!("upi"));
         let (s, _) = call(&app, "POST", &format!("/api/orders/{order_id}/remind"), None).await;
         assert_eq!(s, StatusCode::CONFLICT);
         assert_eq!(call(&app, "GET", "/api/orders?payment=maybe", None).await.0, StatusCode::BAD_REQUEST);

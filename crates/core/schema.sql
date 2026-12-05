@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS orders (
     payment_status  TEXT    NOT NULL DEFAULT 'unpaid'
                     CHECK (payment_status IN ('unpaid', 'paid')),
     paid_at         TEXT,
+    -- How it was paid: 'upi', 'cash' or 'card' (set with paid_at).
+    payment_method  TEXT,
     created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 

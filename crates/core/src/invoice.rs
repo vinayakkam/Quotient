@@ -218,7 +218,11 @@ pub async fn invoice_pdf(pool: &SqlitePool, order_id: i64, shop: &Shop) -> Resul
             slot.insert(h.and_then(|(h,)| h).unwrap_or_default());
         }
     }
-    // The UPI reference the owner typed when marking it paid, if any.
+    // The reference the owner typed when marking it paid, if any, and how it was paid.
+    let (method,): (Option<String>,) = crate::db::query_as("SELECT payment_method FROM orders WHERE id = ?")
+        .bind(order_id)
+        .fetch_one(pool)
+        .await?;
     let reference: Option<(Option<String>,)> = crate::db::query_as(
         "SELECT json_extract(details_json, '$.reference') FROM audit_log
          WHERE action = 'order.paid' AND json_extract(details_json, '$.order_id') = ?
@@ -363,18 +367,38 @@ pub async fn invoice_pdf(pool: &SqlitePool, order_id: i64, shop: &Shop) -> Resul
         "Payment",
         &[
             format!("Amount in words: {}", amount_in_words(row.total_paise)),
-            match &reference {
-                Some(r) => format!("Paid in full by UPI, reference {r}, on {paid_at} UTC."),
-                None => format!("Paid in full on {paid_at} UTC."),
-            },
+            paid_line(method.as_deref(), reference.as_deref(), &paid_at),
             "This is a computer-generated invoice and needs no signature.".into(),
         ],
     );
     Ok(doc.finish(|p, n| format!("Tax invoice {number}  |  Page {p} of {n}")))
 }
 
+/// "Paid in full by UPI, reference 4123..., on 2026-12-05 08:00:00 UTC." Orders paid
+/// before the method was recorded have none: UPI with a reference, else no method.
+fn paid_line(method: Option<&str>, reference: Option<&str>, paid_at: &str) -> String {
+    let how = match (method, reference) {
+        (Some("cash"), _) => "in cash".to_owned(),
+        (Some("card"), Some(r)) => format!("by card, reference {r},"),
+        (Some("card"), None) => "by card".to_owned(),
+        (_, Some(r)) => format!("by UPI, reference {r},"),
+        (Some("upi"), None) => "by UPI".to_owned(),
+        (_, None) => String::new(),
+    };
+    let how = if how.is_empty() { String::new() } else { format!(" {how}") };
+    format!("Paid in full{how} on {paid_at} UTC.")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn paid_line_names_the_method() {
+        let at = "2026-12-05 08:00:00";
+        assert_eq!(super::paid_line(Some("cash"), None, at), format!("Paid in full in cash on {at} UTC."));
+        assert_eq!(super::paid_line(Some("card"), Some("4242"), at), format!("Paid in full by card, reference 4242, on {at} UTC."));
+        assert_eq!(super::paid_line(Some("upi"), Some("4123"), at), format!("Paid in full by UPI, reference 4123, on {at} UTC."));
+        assert_eq!(super::paid_line(None, None, at), format!("Paid in full on {at} UTC."));
+    }
     use super::*;
     use crate::order::create_order;
     use crate::payment::mark_paid;

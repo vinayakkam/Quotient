@@ -89,6 +89,7 @@ function renderQuoteCard(card: HTMLElement, q: QuoteCard, files: Attachments, on
     pay.href = files.upi_url;
     actions.append(pay);
   }
+  if (unpaid) actions.append(el("p", "meta qc-note", "Or pay in cash or by card at the shop."));
   if (files.pdf_url) {
     const pdf = el("a", "button", "Download PDF");
     pdf.href = files.pdf_url;

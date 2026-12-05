@@ -233,7 +233,7 @@ tbody tr:hover td { background: var(--surface); }
 .tabs { display: inline-flex; gap: var(--space-1); padding: 4px; border: var(--edge) solid var(--text); border-radius: var(--radius); background: var(--bg); }
 .tabs button { border: 0; box-shadow: none; border-radius: 7px; background: transparent; color: var(--muted); min-height: 36px; }
 .tabs button:hover { background: var(--surface); color: var(--text); }
-.tabs button[aria-selected="true"] { color: var(--on-strong); background: var(--strong); }
+.tabs button[aria-selected="true"], .tabs button[aria-checked="true"] { color: var(--on-strong); background: var(--strong); }
 .tabs button:active { transform: none; }
 
 /* ---- Motion: none for people who ask for less ---- */
