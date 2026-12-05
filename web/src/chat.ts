@@ -189,7 +189,7 @@ function render(messages: Message[], force = false) {
       el(
         "p",
         "empty",
-        base ? "Send what you need, for example: 20 PVC pipe half inch and 30 elbows. You can also speak." : "No messages yet.",
+        base ? "Send what you need: item names and quantities, in any language. You can also speak." : "No messages yet.",
       ),
     );
   }
