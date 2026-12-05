@@ -48,6 +48,7 @@ export function extraText(text: string): string {
 }
 
 function payState(q: QuoteCard): { label: string; strong: boolean } {
+  if (q.status === "superseded") return { label: "Replaced", strong: false };
   if (!q.order) return { label: "Quotation", strong: false };
   if (q.order.status === "cancelled") return { label: "Cancelled", strong: false };
   if (q.order.payment_status === "paid") return { label: "Paid", strong: false };
@@ -55,7 +56,8 @@ function payState(q: QuoteCard): { label: string; strong: boolean } {
 }
 
 /// Fill `card` with the quote. `files` are the message's own links (customer-safe URLs).
-function renderQuoteCard(card: HTMLElement, q: QuoteCard, files: Attachments) {
+/// `onAdd`, on customer pages, offers Add items while the quote is unpaid.
+function renderQuoteCard(card: HTMLElement, q: QuoteCard, files: Attachments, onAdd?: (id: number) => void) {
   const head = el("div", "qc-head");
   const state = payState(q);
   head.append(el("strong", "", `Quotation #${q.id}`), el("span", `badge${state.strong ? " strong" : ""}`, state.label));
@@ -81,7 +83,7 @@ function renderQuoteCard(card: HTMLElement, q: QuoteCard, files: Attachments) {
   total.append(el("span", "", "Total"), el("span", "num", rupees(q.total_paise)));
 
   const actions = el("div", "qc-actions");
-  const unpaid = q.order?.payment_status === "unpaid" && q.order.status !== "cancelled";
+  const unpaid = q.order?.payment_status === "unpaid" && q.order.status !== "cancelled" && q.status !== "superseded";
   if (files.upi_url && unpaid) {
     const pay = el("a", "button primary", `Pay ${rupees(q.total_paise)} with UPI`);
     pay.href = files.upi_url;
@@ -93,6 +95,12 @@ function renderQuoteCard(card: HTMLElement, q: QuoteCard, files: Attachments) {
     pdf.target = "_blank";
     pdf.rel = "noopener";
     actions.append(pdf);
+  }
+  if (onAdd && unpaid) {
+    const add = el("button", "", "Add items");
+    add.type = "button";
+    add.addEventListener("click", () => onAdd(q.id));
+    actions.append(add);
   }
   let qr: HTMLDetailsElement | null = null;
   if (files.qr_url && unpaid) {
@@ -113,6 +121,7 @@ export function quoteCard(
   id: number,
   files: Attachments,
   fetchQuote: (id: number) => Promise<QuoteCard>,
+  onAdd?: (id: number) => void,
   refreshEvery = 15000,
 ): HTMLElement {
   const card = el("div", "quote-card");
@@ -122,8 +131,9 @@ export function quoteCard(
   const load = () =>
     fetchQuote(id)
       .then((q) => {
-        renderQuoteCard(card, q, files);
-        const done = !q.order || q.order.payment_status === "paid" || q.order.status === "cancelled";
+        renderQuoteCard(card, q, files, onAdd);
+        const done =
+          !q.order || q.order.payment_status === "paid" || q.order.status === "cancelled" || q.status === "superseded";
         if (done) window.clearInterval(timer);
       })
       .catch(() => {

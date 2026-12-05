@@ -99,6 +99,20 @@
         #state { padding: 4px var(--space-5) 0; }
         form.send { padding: var(--space-3) var(--space-4); }
       }
+      .head-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
+      .adding { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 var(--space-4); padding: 6px 6px 6px 12px; border: var(--edge) solid var(--text); border-radius: var(--radius); background: var(--surface); font-weight: 600; font-size: 14px; }
+      .adding[hidden] { display: none; }
+      .my-orders { width: min(560px, calc(100vw - 24px)); max-height: min(86vh, 900px); overflow: auto; }
+      .mo-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .mo-top h2 { margin: 0; }
+      .mo-shop { margin: var(--space-3) 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); }
+      .mo-shop p { margin: 2px 0 0; }
+      .mo-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-3); }
+      .mo-row { padding: var(--space-3); border: var(--edge) solid var(--text); border-radius: var(--radius); box-shadow: 3px 3px 0 var(--shadow); }
+      .mo-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .mo-items { margin: 6px 0 0; }
+      .mo-total { margin: 6px 0 0; font-weight: 800; font-size: 18px; font-variant-numeric: tabular-nums; }
+      .mo-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: var(--space-3); }
     </style>
   </head>
   <body class="customer-view">

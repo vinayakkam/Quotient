@@ -12,6 +12,8 @@ import { authFetch } from "./auth";
 import { installButton, isInstalled, isIos, useManifest } from "./pwa";
 import { icon } from "./icons";
 import { extraText, quoteCard, quoteIdFrom, type QuoteCard } from "./quote-card";
+import { openMyOrders, type ShopInfo } from "./my-orders";
+import { themeButton } from "./theme-button";
 import { ApiError } from "./ui";
 
 type Customer = { id: number; name: string; phone: string | null };
@@ -26,7 +28,7 @@ type Message = {
   created_at: string;
 };
 type Reply = { enquiry_id: number; reply: Message | null; state: string };
-type Me = { customer: { name: string }; shop: { name: string }; messages: Message[] };
+type Me = { customer: { name: string }; shop: ShopInfo; messages: Message[]; quotes: number[] };
 
 const select = document.querySelector<HTMLSelectElement>("#customer")!;
 const phone = document.querySelector<HTMLInputElement>("#phone")!;
@@ -40,6 +42,11 @@ const stateEl = document.querySelector<HTMLParagraphElement>("#state")!;
 const title = document.querySelector<HTMLHeadingElement>("#title")!;
 const subtitle = document.querySelector<HTMLParagraphElement>("#subtitle")!;
 const avatar = document.querySelector<HTMLSpanElement>("#avatar")!;
+// Header buttons: theme for everyone, My orders and All shops for customers.
+const headActions = document.createElement("div");
+headActions.className = "head-actions";
+headActions.append(themeButton());
+document.querySelector(".chat-head")!.append(headActions);
 
 const STATES: Record<string, string> = {
   clarifying: "The shop asked a question.",
@@ -125,7 +132,7 @@ function bubble(m: Message) {
     const b = el("div", `msg ${m.direction} has-card`);
     const notes = extraText(m.text);
     if (notes) b.append(el("p", "qc-notes", notes));
-    b.append(quoteCard(quoteId, m, fetchQuote));
+    b.append(quoteCard(quoteId, m, fetchQuote, base ? startAdding : undefined));
     const d = when(m.created_at);
     b.append(el("time", "time", Number.isNaN(d.getTime()) ? m.created_at : TIME.format(d)));
     return b;
@@ -274,10 +281,36 @@ input.addEventListener("keydown", (e) => {
   }
 });
 
+// "Add items": the next message adds to that quotation instead of starting a new one.
+let addingTo: number | null = null;
+const adding = el("div", "adding");
+adding.hidden = true;
+const addingText = el("span");
+const addingCancel = el("button", "ghost", "Cancel");
+addingCancel.type = "button";
+addingCancel.addEventListener("click", () => stopAdding());
+adding.append(addingText, addingCancel);
+form.before(adding);
+
+function startAdding(quoteId: number) {
+  addingTo = quoteId;
+  addingText.textContent = `Adding to quotation #${quoteId}. Type the extra items.`;
+  adding.hidden = false;
+  input.placeholder = `Items to add to quotation #${quoteId}`;
+  input.focus();
+}
+
+function stopAdding() {
+  addingTo = null;
+  adding.hidden = true;
+  input.placeholder = "Type what you need";
+}
+
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const message = input.value.trim();
   if (!message || waiting) return;
+  const target = addingTo;
   const byPhone = base ? "" : phone.value.trim();
   const body = base ? { message } : byPhone ? { phone: byPhone, message } : { customer_id: Number(select.value), message };
   sendButton.disabled = true;
@@ -289,7 +322,7 @@ form.addEventListener("submit", async (e) => {
     id: -1,
     customer_id: 0,
     direction: "in",
-    text: message,
+    text: target ? `Add to quotation #${target}: ${message}` : message,
     pdf_url: null,
     upi_url: null,
     qr_url: null,
@@ -298,7 +331,8 @@ form.addEventListener("submit", async (e) => {
   render([...lastMessages, pending], true);
   status("");
   try {
-    const r = await api<Reply>(base ? `${base}/messages` : "/api/chat", {
+    const url = base ? (target ? `${base}/quotes/${target}/add` : `${base}/messages`) : "/api/chat";
+    const r = await api<Reply>(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -316,6 +350,7 @@ form.addEventListener("submit", async (e) => {
       writingAs();
     }
     waiting = false;
+    if (target) stopAdding();
     status(STATES[r.state] ?? "");
     await refresh(true);
   } catch (err) {
@@ -356,8 +391,30 @@ async function startCustomer() {
   if (new URLSearchParams(location.search).get("from") === "portal") {
     const back = el("a", "button", "All shops");
     back.href = "/portal.html";
-    document.querySelector(".chat-head")!.append(back);
+    headActions.prepend(back);
   }
+  const orders = el("button", "icon-button");
+  orders.type = "button";
+  orders.title = "My orders";
+  orders.setAttribute("aria-label", "My orders");
+  orders.append(icon("orders"));
+  orders.addEventListener("click", async () => {
+    const fresh = await api<Me>(base!).catch(() => me);
+    openMyOrders({
+      shop: fresh.shop,
+      quoteIds: fresh.quotes ?? [],
+      base: base!,
+      fetchQuote,
+      upiFor: (id) => lastMessages.find((m) => quoteIdFrom(m.pdf_url) === id && m.upi_url)?.upi_url ?? null,
+      reorder: (text) => {
+        stopAdding();
+        input.value = text;
+        grow();
+        input.focus();
+      },
+    });
+  });
+  headActions.prepend(orders);
   if (!isInstalled()) {
     const install = el("div", "install-row");
     install.append(installButton("Add this chat to your home screen"));

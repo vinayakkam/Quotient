@@ -3,6 +3,7 @@
 
 import "./theme.css";
 import "./theme";
+import { themeButton } from "./theme-button";
 import { toLogo } from "./image";
 import { clearOffline } from "./offline-store";
 
@@ -176,3 +177,8 @@ document.querySelector<HTMLFormElement>("#form-customer")!.addEventListener("sub
 fetch("/api/auth/me").then((r) => {
   if (r.ok) location.href = next();
 });
+
+// Theme toggle at the end of the brand row.
+const toggle = themeButton();
+toggle.style.marginLeft = "auto";
+document.querySelector(".brand")!.append(toggle);

@@ -27,6 +27,7 @@
       .shop .open { margin-top: auto; font-weight: 700; }
       .empty { color: var(--muted); }
       #msg:empty { display: none; }
+      .top-actions { display: flex; align-items: center; gap: 8px; flex: none; }
     </style>
   </head>
   <body>
@@ -38,7 +39,7 @@
           <p class="meta">Pick a shop to chat, get quotes and pay.</p>
         </div>
       </div>
-      <button type="button" id="logout">Sign out</button>
+      <div class="top-actions"><button type="button" id="logout">Sign out</button></div>
     </header>
     <label for="find" class="sr-only">Search shops</label>
     <input id="find" class="search" type="search" placeholder="Search by shop name, type or area" />
