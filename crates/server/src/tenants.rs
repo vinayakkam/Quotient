@@ -60,6 +60,8 @@ pub struct Tenants {
     llm: Option<Client>,
     shops: Arc<RwLock<HashMap<i64, (SqlitePool, Router)>>>,
     login_limit: Arc<RateLimit>,
+    /// Customer sign-ups, all together: cheap, and a demo crowd may sign up at once.
+    shopper_signup_limit: Arc<RateLimit>,
     /// New shops get a Turso database instead of a file from the template.
     turso: Option<crate::turso::Turso>,
 }
@@ -105,6 +107,7 @@ impl Tenants {
             llm,
             shops: Arc::default(),
             login_limit: Arc::new(RateLimit::new(10)),
+            shopper_signup_limit: Arc::new(RateLimit::new(60)),
             turso: None,
         })
     }
@@ -401,7 +404,7 @@ async fn shopper_signup(
     body: Result<Json<ShopperSignup>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(b) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
-    if !t.login_limit.allow("shopper-signup") {
+    if !t.shopper_signup_limit.allow("shopper-signup") {
         return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many sign-ups; wait a minute".into()));
     }
     let shopper = accounts::add_shopper(&t.accounts, &b.phone, &b.name, &b.password).await?;
