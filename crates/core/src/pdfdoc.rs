@@ -215,10 +215,6 @@ impl Doc {
         Doc { pages: vec![String::new()], image: None }
     }
 
-    pub fn page_count(&self) -> usize {
-        self.pages.len()
-    }
-
     pub fn new_page(&mut self) {
         self.pages.push(String::new());
     }
@@ -255,12 +251,6 @@ impl Doc {
     /// Filled rectangle, top-left at (`x`, `y`).
     pub fn fill(&mut self, x: f32, y: f32, w: f32, h: f32, grey: Grey) {
         let op = format!("{grey:.2} g {x:.2} {:.2} {w:.2} {h:.2} re f\n", PAGE_H - y - h);
-        self.ops().push_str(&op);
-    }
-
-    /// Outlined rectangle, top-left at (`x`, `y`).
-    pub fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32, lw: f32, grey: Grey) {
-        let op = format!("{grey:.2} G {lw:.2} w {x:.2} {:.2} {w:.2} {h:.2} re S\n", PAGE_H - y - h);
         self.ops().push_str(&op);
     }
 
