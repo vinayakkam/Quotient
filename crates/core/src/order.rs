@@ -179,6 +179,8 @@ pub struct OrderSummary {
     pub status: String,
     pub payment_status: String,
     pub paid_at: Option<String>,
+    /// `upi`, `cash` or `card` once paid.
+    pub payment_method: Option<String>,
     pub created_at: String,
     /// Reminders sent to the customer for this order.
     pub reminders_sent: i64,
@@ -189,7 +191,7 @@ pub async fn list_orders(pool: &SqlitePool, limit: i64) -> Result<Vec<OrderSumma
     list_orders_by_payment(pool, None, limit).await
 }
 
-/// Orders newest first, only `unpaid` or `paid` ones when `payment` is given.
+/// Orders newest first; with `payment`, only `unpaid` or `paid` ones that are not cancelled.
 pub async fn list_orders_by_payment(
     pool: &SqlitePool,
     payment: Option<&str>,
@@ -197,14 +199,14 @@ pub async fn list_orders_by_payment(
 ) -> Result<Vec<OrderSummary>, DbError> {
     crate::db::query_as(
         "SELECT o.id, o.quote_id, q.enquiry_id, c.id AS customer_id, c.name AS customer_name,
-                q.total_paise, o.status, o.payment_status, o.paid_at, o.created_at,
+                q.total_paise, o.status, o.payment_status, o.paid_at, o.payment_method, o.created_at,
                 (SELECT COUNT(*) FROM followups f WHERE f.order_id = o.id AND f.status = 'sent')
                     AS reminders_sent
          FROM orders o
          JOIN quotes q ON q.id = o.quote_id
          JOIN enquiries e ON e.id = q.enquiry_id
          JOIN customers c ON c.id = e.customer_id
-         WHERE (?1 IS NULL OR o.payment_status = ?1)
+         WHERE (?1 IS NULL OR (o.payment_status = ?1 AND o.status != 'cancelled'))
          ORDER BY o.id DESC LIMIT ?2",
     )
     .bind(payment)
