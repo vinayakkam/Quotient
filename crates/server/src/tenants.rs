@@ -575,13 +575,37 @@ async fn dispatch(State(t): State<Tenants>, mut req: Request) -> Response {
     };
     req.extensions_mut().insert(ShopTag(shop_id));
     let router = match t.shop(shop_id).await {
-        Ok((_, r)) => r,
+        Ok((db, r)) => {
+            followups_if_due(shop_id, &db).await;
+            r
+        }
         // Same answer as a wrong token: a public link must not reveal which shops exist.
         Err(_) => return json_error(StatusCode::NOT_FOUND, "link not found or turned off"),
     };
     match router.oneshot(req.map(Body::new)).await {
         Ok(res) => res,
         Err(never) => match never {},
+    }
+}
+
+/// On Vercel no timer runs between requests, so any request to a shop also runs its
+/// follow-up pass, at most every 30 seconds per shop (per running instance).
+async fn followups_if_due(shop_id: i64, db: &SqlitePool) {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static LAST: Mutex<Option<HashMap<i64, Instant>>> = Mutex::new(None);
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        let map = last.get_or_insert_with(HashMap::new);
+        if map.get(&shop_id).is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+            return;
+        }
+        map.insert(shop_id, Instant::now());
+    }
+    let delay = crate::scheduler::Config::from_env().delay_minutes;
+    if let Err(e) = crate::scheduler::run_once(db, delay).await {
+        tracing::warn!("follow-up pass for shop {shop_id} failed: {e}");
     }
 }
 

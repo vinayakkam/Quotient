@@ -219,18 +219,9 @@ async fn five_demo_scenarios_through_the_api() {
     decide(&app, &a["id"], json!({ "decision": "approve" })).await;
     assert_eq!(seen.lock().unwrap().len(), 12, "every scripted model reply was used");
 
-    // 4. Unpaid -> reminder drafted -> owner approves -> sent -> payment received.
+    // 4. Unpaid -> reminder falls due -> sent to the chat -> payment received.
     let drafted = scheduler::run_once(&db, 0).await.unwrap();
     assert_eq!(drafted.len(), 3, "one reminder per unpaid order");
-    let (_, list) = call(&app, "GET", "/api/approvals", None).await;
-    let reminder = list
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|a| a["action_type"] == "reminder" && a["payload"]["order_id"] == order_1)
-        .cloned()
-        .unwrap();
-    decide(&app, &reminder["id"], json!({ "decision": "approve" })).await;
     let sent = last_reply(&app, 1).await;
     assert!(sent["text"].as_str().unwrap().starts_with("Hi Ramesh Patil, a gentle reminder"));
     assert!(sent["upi_url"].as_str().unwrap().contains("am=4531.20"));
