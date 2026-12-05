@@ -24,6 +24,9 @@ pub struct ParsedEnquiry {
     pub notes: Option<String>,
     /// Set when an item is too vague to quote; a question to send the customer.
     pub clarification: Option<String>,
+    /// The customer asked what the shop has: send the catalogue.
+    #[serde(default)]
+    pub browse: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -35,16 +38,17 @@ pub enum ParseError {
 }
 
 const SYSTEM: &str = r#"You extract product orders from messages sent to a small Indian shop (hardware, building materials, kirana or grocery, electronics, stationery, pharmacy, clothing or similar).
-Messages may be in English, Hindi or Hinglish, with typos.
+Messages may be in English, Hindi, Hinglish, Kannada (Kannada script or written in Latin letters) or a mix, with typos.
 Reply with only a JSON object of this exact shape:
-{"items": [{"description": string, "quantity": number, "unit": string or null}], "notes": string or null, "clarification": string or null}
+{"items": [{"description": string, "quantity": number, "unit": string or null}], "notes": string or null, "clarification": string or null, "browse": boolean}
 Rules:
 - description: the product in plain English with size or spec, e.g. "PVC pipe 1/2 inch", "copper wire 2.5 sq mm".
 - quantity: a positive number. If no quantity is given, use 1 and mention it in clarification.
 - unit: as the customer stated it (pcs, kg, bag, coil, m, box), else null.
 - notes: delivery date, place or other details, else null.
-- clarification: if any item is too vague to price (missing size, type or material), a short polite question to the customer in the customer's language; else null.
-- If the message asks for no products, return "items": [] and put a question in clarification.
+- clarification: if any item is too vague to price (missing size, type or material), a short polite question to the customer; else null. Write it in English when the message is in English (Indian product names, units or a polite "bhaiya" do not make it Hindi). Only when the message itself is mostly Hindi or Hinglish, reply in simple Hinglish in Latin script, never Devanagari. When the message is mostly Kannada, reply in simple Kannada in the same script the customer used.
+- browse: true when the customer asks what the shop sells or has in stock, or for a list, price list or catalogue of items; then "items": [] and "clarification": null. Else false.
+- If the message asks for no products and is not a browse request, return "items": [] and put a question in clarification.
 - Never invent products, sizes or quantities that are not in the message."#;
 
 /// Parse one customer message. Sends JSON mode, validates the result, and re-prompts once on failure.
@@ -104,6 +108,11 @@ fn validate(mut p: ParsedEnquiry) -> Result<ParsedEnquiry, String> {
     if blank(&p.clarification) {
         p.clarification = None;
     }
+    if p.browse && p.items.is_empty() {
+        p.clarification = None;
+        return Ok(p);
+    }
+    p.browse = false;
     if p.items.is_empty() && p.clarification.is_none() {
         return Err("no items and no clarification question".into());
     }
@@ -182,6 +191,7 @@ mod tests {
             items: vec![],
             notes: None,
             clarification: Some("  ".into()),
+            browse: false,
         };
         assert!(validate(p).is_err());
     }
