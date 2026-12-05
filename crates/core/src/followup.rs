@@ -127,11 +127,10 @@ async fn draft(pool: &SqlitePool, only: Option<i64>) -> Result<Vec<Drafted>, DbE
         }
 
         let message = format!(
-            "Hi {}, a gentle reminder that Rs {}.{:02} for quote {} is still pending. \
-             Please pay using the UPI link we shared. Thank you!",
+            "Hi {}, a gentle reminder that {} for quote {} is still pending. \
+             Please pay using the UPI link below, or in cash or by card at the shop. Thank you!",
             d.customer_name,
-            d.total_paise / 100,
-            d.total_paise % 100,
+            crate::activity::rupees(d.total_paise),
             d.quote_id
         );
         let payload = json!({
@@ -294,6 +293,18 @@ pub async fn remind_now(
     Ok(send_reminder(pool, approval_id, payee).await?)
 }
 
+/// Send a reminder that was just drafted without waiting for the owner: payment
+/// reminders go straight to the customer's chat (with the UPI link when a payee is set).
+pub async fn send_drafted(
+    pool: &SqlitePool,
+    approval_id: i64,
+    payee: Option<&Payee>,
+) -> Result<ChatMessage, RemindError> {
+    let note = Some("Sent automatically when the payment fell due".to_owned());
+    approval::decide(pool, approval_id, approval::Decision::Approve { note }).await?;
+    Ok(send_reminder(pool, approval_id, payee).await?)
+}
+
 pub async fn list_for_order(pool: &SqlitePool, order_id: i64) -> Result<Vec<Followup>, DbError> {
     crate::db::query_as(
         "SELECT id, order_id, due_at, status FROM followups WHERE order_id = ? ORDER BY id",
@@ -371,9 +382,9 @@ pub(crate) mod tests {
         let a = approval::get_approval(&pool, approval_id).await.unwrap().unwrap();
         assert_eq!((a.action_type.as_str(), a.status.as_str()), ("reminder", "pending"));
         assert_eq!(a.payload["order_id"], order);
-        // 20 x Rs 180 + 18% GST = Rs 4248.00, to seed customer Ramesh Patil.
+        // 20 x Rs 180 + 18% GST = Rs 4,248.00, to seed customer Ramesh Patil.
         let msg = a.payload["customer_message"].as_str().unwrap();
-        assert!(msg.starts_with("Hi Ramesh Patil,") && msg.contains("Rs 4248.00"), "{msg}");
+        assert!(msg.starts_with("Hi Ramesh Patil,") && msg.contains("Rs 4,248.00"), "{msg}");
 
         let states: Vec<_> = list_for_order(&pool, order).await.unwrap();
         assert_eq!(

@@ -1,5 +1,5 @@
 //! Background follow-up scheduler: every tick, give new unpaid orders a
-//! reminder and draft the reminders that are due into the owner's approval queue.
+//! reminder and send the reminders that are due to the customer's chat.
 //!
 //! FOLLOWUP_DELAY_MINUTES  minutes after an order before its reminder is due (default 2, a demo delay)
 //! FOLLOWUP_TICK_SECONDS   how often the loop runs (default 30)
@@ -46,6 +46,18 @@ pub async fn run_once(db: &SqlitePool, delay_minutes: i64) -> Result<Vec<Drafted
         tracing::info!("scheduled {scheduled} payment follow-up(s)");
     }
     let drafted = followup::draft_due(db).await?;
+    if drafted.iter().any(|d| matches!(d, Drafted::Reminder { .. })) {
+        let payee = quotient_core::settings::payee(db).await?;
+        for d in &drafted {
+            if let Drafted::Reminder { approval_id, .. } = d {
+                // Due reminders go to the customer's chat at once; a failed send stays
+                // in the approval queue for the owner.
+                if let Err(e) = followup::send_drafted(db, *approval_id, payee.as_ref()).await {
+                    tracing::warn!("reminder {approval_id} not sent: {e}");
+                }
+            }
+        }
+    }
     for d in &drafted {
         tracing::info!("follow-up: {d:?}");
     }
@@ -87,9 +99,10 @@ mod tests {
         followup::schedule_followup(&db, order.id, 0).await.unwrap();
         let drafted = run_once(&db, 0).await.unwrap();
         assert!(matches!(drafted[..], [Drafted::Reminder { .. }]));
-        let pending = approval::list_pending(&db).await.unwrap();
-        assert_eq!(pending[0].action_type, "reminder");
-        assert_eq!(pending[0].payload["order_id"], order.id);
+        // Sent straight to the customer's chat, not left waiting for the owner.
+        assert!(approval::list_pending(&db).await.unwrap().is_empty());
+        let chat = quotient_core::chat::list_messages(&db, 1).await.unwrap();
+        assert!(chat.last().unwrap().text.starts_with("Hi Ramesh Patil, a gentle reminder"));
         // Nothing new on the next pass.
         assert!(run_once(&db, 0).await.unwrap().is_empty());
     }
