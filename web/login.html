@@ -30,6 +30,9 @@
       .logo-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
       #msg { min-height: 1.4em; margin: var(--space-3) 0 0; }
       .hint { font-size: 13px; color: var(--muted); margin: var(--space-2) 0 0; }
+      /* The preview shows the chosen logo; the browser's file name text only gets cut off. */
+      #logo { width: auto; color: transparent; }
+      #logo::file-selector-button { color: var(--text); }
     </style>
   </head>
   <body>
