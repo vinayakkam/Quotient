@@ -176,6 +176,7 @@ async fn retry(
     })?;
     Ok(Json(match out {
         Outcome::Clarify { question } => json!({ "state": "clarifying", "question": question }),
+        Outcome::Catalogue => json!({ "state": "catalogue" }),
         Outcome::Quoted { approval_id, .. } => {
             json!({ "state": "awaiting_approval", "approval_id": approval_id })
         }
@@ -257,6 +258,7 @@ async fn create(
     let base = json!({ "enquiry_id": id, "customer_id": customer_id });
     let state = match draft_quote(&llm, &s.db, id).await {
         Ok(Outcome::Clarify { question }) => json!({ "state": "clarifying", "question": question }),
+        Ok(Outcome::Catalogue) => json!({ "state": "catalogue" }),
         Ok(Outcome::Quoted { approval_id, .. }) => {
             json!({ "state": "awaiting_approval", "approval_id": approval_id })
         }

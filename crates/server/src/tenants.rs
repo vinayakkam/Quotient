@@ -310,6 +310,8 @@ async fn signup(
     let me = accounts::session(&t.accounts, &token).await?;
     let mut res = (StatusCode::CREATED, Json(json!(me))).into_response();
     res.headers_mut().insert(header::SET_COOKIE, session_cookie(&headers, &token, accounts::SESSION_DAYS * 86_400));
+    // One role per device: signing in as the owner ends a customer session here.
+    res.headers_mut().append(header::SET_COOKIE, named_cookie(&headers, SHOPPER_COOKIE, "", 0));
     Ok(res)
 }
 
@@ -352,6 +354,8 @@ async fn login(
     let me = accounts::session(&t.accounts, &token).await?;
     let mut res = Json(json!(me)).into_response();
     res.headers_mut().insert(header::SET_COOKIE, session_cookie(&headers, &token, accounts::SESSION_DAYS * 86_400));
+    // One role per device: signing in as the owner ends a customer session here.
+    res.headers_mut().append(header::SET_COOKIE, named_cookie(&headers, SHOPPER_COOKIE, "", 0));
     Ok(res)
 }
 
@@ -395,6 +399,10 @@ struct ShopperLogin {
 
 fn with_shopper_cookie(headers: &HeaderMap, mut res: Response, token: &str, max_age: i64) -> Response {
     res.headers_mut().insert(header::SET_COOKIE, named_cookie(headers, SHOPPER_COOKIE, token, max_age));
+    // One role per device: signing in as a customer ends the owner's session here.
+    if max_age > 0 {
+        res.headers_mut().append(header::SET_COOKIE, session_cookie(headers, "", 0));
+    }
     res
 }
 

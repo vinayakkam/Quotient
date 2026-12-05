@@ -115,6 +115,7 @@ async fn run() -> Result<(), String> {
             println!("needs clarification, ask customer:\n  {question}")
         }
         Outcome::NoQuote { summary, .. } => println!("no quote created:\n  {summary}"),
+        Outcome::Catalogue => println!("customer asked for the catalogue; it is sent as a PDF"),
         Outcome::Quoted {
             quote,
             summary,

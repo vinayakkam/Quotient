@@ -58,6 +58,8 @@ pub enum FlowError {
 pub enum Outcome {
     /// Message too vague to quote; send this question to the customer.
     Clarify { question: String },
+    /// The customer asked what the shop has; send the catalogue PDF.
+    Catalogue,
     /// A draft quote was stored and is waiting in the approval queue. `quote` is
     /// `quotient_core::quote::Quote` as JSON; `summary` is the agent's note for the owner.
     Quoted {
@@ -113,6 +115,7 @@ pub async fn draft_quote(
     let result = draft_quote_timed(client, pool, enquiry_id, &mut t).await;
     let outcome = match &result {
         Ok(Outcome::Clarify { .. }) => "clarifying",
+        Ok(Outcome::Catalogue) => "catalogue",
         Ok(Outcome::Quoted { .. }) => "quoted",
         Ok(Outcome::NoQuote { in_catalogue: true, .. }) => "out_of_stock",
         Ok(Outcome::NoQuote { .. }) => "no_match",
@@ -172,6 +175,10 @@ async fn draft_quote_timed(
     let details = json!({ "enquiry_id": enquiry_id, "parsed": parsed });
     audit::record(pool, Actor::Agent, "enquiry.parsed", &details).await?;
 
+    if parsed.browse {
+        enquiry::update_enquiry(pool, enquiry_id, "closed", Some(&parsed_json)).await?;
+        return Ok(Outcome::Catalogue);
+    }
     if let Some(question) = parsed.clarification.clone() {
         enquiry::update_enquiry(pool, enquiry_id, "clarifying", Some(&parsed_json)).await?;
         return Ok(Outcome::Clarify { question });
