@@ -56,6 +56,7 @@ pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
         .route("/api/c/{token}/quotes/{id}/pdf", get(quote_pdf))
         .route("/api/c/{token}/orders/{id}/payment-qr.svg", get(payment_qr))
         .route("/api/c/{token}/orders/{id}/invoice.pdf", get(invoice_pdf))
+        .route("/api/c/{token}/catalogue.pdf", get(catalogue_pdf))
         .route("/api/c/{token}/manifest.webmanifest", get(manifest))
         .route("/api/c/{token}/quotes/{id}", get(customer_quote))
         .route("/api/quotes/{id}", get(owner_quote))
@@ -213,6 +214,21 @@ async fn quote_pdf(
         [
             (header::CONTENT_TYPE, "application/pdf".to_string()),
             (header::CONTENT_DISPOSITION, disposition),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+/// The shop's catalogue, for anyone holding a working customer link.
+async fn catalogue_pdf(State(s): State<LinkState>, Path(token): Path<String>) -> Result<Response, ApiError> {
+    customer_for(&s.db, &token).await?;
+    let shop = settings::shop(&s.db).await?;
+    let bytes = quotient_core::catalogue::catalogue_pdf(&s.db, &shop).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/pdf".to_string()),
+            (header::CONTENT_DISPOSITION, "inline; filename=\"catalogue.pdf\"".to_string()),
         ],
         bytes,
     )

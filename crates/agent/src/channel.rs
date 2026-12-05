@@ -38,6 +38,8 @@ pub enum ChatState {
     OutOfStock,
     /// The assistant failed; the enquiry is `failed` and waits for the owner.
     NeedsOwner,
+    /// The customer asked what the shop has and got the catalogue.
+    Catalogue,
 }
 
 #[derive(Debug, Serialize)]
@@ -184,6 +186,16 @@ async fn quote_enquiry(
     audit::record(pool, Actor::Customer, "chat.received", &details).await?;
 
     let (reply_text, state) = match draft_quote(client, pool, enquiry_id).await {
+        Ok(Outcome::Catalogue) => {
+            let (n, stocked, cats) = quotient_core::catalogue::counts(pool).await?;
+            let text = format!(
+                "Here is our catalogue: {n} items in {cats} categories, {stocked} in stock now, with rates and GST. \
+                 Tell us the items and quantities you need and we will send a quotation."
+            );
+            let files = chat::Attachments { pdf_url: Some("/api/catalogue.pdf".into()), ..Default::default() };
+            let reply = chat::add_outbound(pool, customer_id, &text, Some(enquiry_id), &files).await?;
+            return Ok(ChatReply { enquiry_id, reply: Some(reply), state: ChatState::Catalogue });
+        }
         Ok(Outcome::Clarify { question }) => (question, ChatState::Clarifying),
         Ok(Outcome::Quoted { .. }) => (ACK_TEXT.to_owned(), ChatState::AwaitingApproval),
         Ok(Outcome::NoQuote {

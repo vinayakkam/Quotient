@@ -114,6 +114,7 @@ fn app(db: SqlitePool) -> Router {
         .route("/api/audit/actions", get(audit_actions))
         .route("/api/quotes/{id}/pdf", get(quote_pdf))
         .route("/api/orders/{id}/invoice.pdf", get(invoice_pdf))
+        .route("/api/catalogue.pdf", get(catalogue_pdf))
         .route("/api/orders", get(list_orders))
         .route("/api/orders/{id}/paid", post(mark_paid))
         .route("/api/orders/{id}/remind", post(remind_order))
@@ -321,6 +322,19 @@ async fn list_orders(
 }
 
 /// Owner sends a payment reminder now; the press is the approval. Returns the chat message.
+async fn catalogue_pdf(State(db): State<SqlitePool>) -> Result<Response, ApiError> {
+    let shop = settings::shop(&db).await?;
+    let bytes = quotient_core::catalogue::catalogue_pdf(&db, &shop).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/pdf".to_string()),
+            (header::CONTENT_DISPOSITION, "inline; filename=\"catalogue.pdf\"".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
 async fn remind_order(
     State(db): State<SqlitePool>,
     Path(id): Path<i64>,

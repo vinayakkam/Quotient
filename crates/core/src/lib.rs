@@ -8,6 +8,7 @@ pub mod activity;
 pub mod approval;
 pub mod audit;
 pub mod catalog;
+pub mod catalogue;
 pub mod chat;
 pub mod customer;
 pub mod dashboard;
