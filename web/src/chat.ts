@@ -247,6 +247,8 @@ async function refresh(force = false) {
     announce(messages);
     lastMessages = messages;
     render(messages, force);
+    // "Preparing your quotation" and similar end once the shop has written back.
+    if (messages.at(-1)?.direction === "out" && Object.values(STATES).includes(stateEl.textContent ?? "")) status("");
     // Back online: a "Cannot load chat" from an earlier poll no longer applies.
     if (loadError) status("");
   } catch (err) {
@@ -389,9 +391,12 @@ async function startCustomer() {
   document.title = `${me.shop.name} chat`;
   // Opened from the customer portal: a way back to the list of shops.
   if (new URLSearchParams(location.search).get("from") === "portal") {
-    const back = el("a", "button", "All shops");
+    const back = el("a", "icon-button chat-back");
     back.href = "/portal.html";
-    headActions.prepend(back);
+    back.title = "All shops";
+    back.setAttribute("aria-label", "All shops");
+    back.append(icon("back"));
+    document.querySelector(".chat-head")!.prepend(back);
   }
   const orders = el("button", "icon-button");
   orders.type = "button";
