@@ -1,4 +1,4 @@
-//! Shop types and their demo data (P1/T42). Hardware uses the original seed (with
+//! Shop types and their demo data. Hardware uses the original seed (with
 //! sample enquiries); the others load a small catalogue and customers through the JSON
 //! import, so they stay in the same format owners use.
 

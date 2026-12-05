@@ -1,6 +1,6 @@
 //! The Quotient API as a library: `serve` runs it on a laptop or container host
 //! (src/main.rs), and the Vercel function (api/main.rs at the repository root) wraps
-//! `app_from_env` (P2/T34).
+//! `app_from_env`.
 
 use axum::{
     Extension, Json, Router,
@@ -45,7 +45,7 @@ pub mod scheduler;
 /// shop databases go, Turso, and (locally) the database from before accounts. Used by the
 /// long-running server and by the Vercel function (api/main.rs at the repository root).
 pub async fn app_from_env() -> Result<(Router, tenants::Tenants), String> {
-    // Many shops (P1/T38): an accounts database plus one database per shop. The existing
+    // Many shops: an accounts database plus one database per shop. The existing
     // DATABASE_URL database becomes the first shop, kept for its owner's first sign-up.
     let accounts_url = std::env::var("ACCOUNTS_DATABASE_URL").unwrap_or_else(|_| "sqlite://accounts.db".into());
     let accounts = quotient_core::accounts::connect(&accounts_url)

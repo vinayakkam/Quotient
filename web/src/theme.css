@@ -2,7 +2,7 @@
    Monochrome: black, white and greys only. Status is shown with words, fill and
    outline, never with colour. Pages use these variables and classes, never raw colours.
    Theme: follows the system unless <html data-theme="light|dark"> is set (theme.ts).
-   Look (P1/T34): the mockup's bold style in black and white: 2px edges, hard offset
+   Look: the mockup's bold style in black and white: 2px edges, hard offset
    shadows, a display face for headings, white cards on a light grey page. */
 
 @import "@fontsource-variable/space-grotesk";

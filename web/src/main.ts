@@ -225,7 +225,7 @@ document.querySelector("#wa-test")!.addEventListener("click", async () => {
 
 loadWhatsApp().catch((err) => (waStatus.textContent = `WhatsApp status unavailable: ${(err as Error).message}`));
 
-// Shop logo for quotes and invoices (P1/T37, P2/T31): at most 600 px, a PNG when the
+// Shop logo for quotes and invoices: at most 600 px, a PNG when the
 // picture can be transparent (printed on white in the PDFs), else a JPEG.
 const logoBox = document.querySelector<HTMLSpanElement>("#logo-box")!;
 const logoFile = document.querySelector<HTMLInputElement>("#logo-file")!;

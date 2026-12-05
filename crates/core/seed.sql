@@ -1,4 +1,4 @@
--- Demo seed data for a hardware, plumbing and electrical shop (docs/plan.md §9, P2/T2).
+-- Demo seed data for a hardware, plumbing and electrical shop (docs/plan.md §9).
 -- Prices in paise, GST in basis points (see schema.sql).
 -- Demo hooks: SKUs with stock_qty 0 exercise the out-of-stock / substitute path;
 -- several "pipe" products in different colours exercise the ambiguous-item path.

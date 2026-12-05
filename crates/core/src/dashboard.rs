@@ -1,4 +1,4 @@
-//! Dashboard numbers (P2/T16, docs/ui.md §1): enquiries, quotes sent, orders paid and time
+//! Dashboard numbers (docs/ui.md §1): enquiries, quotes sent, orders paid and time
 //! saved for today, each against yesterday, plus the pending approvals count.
 //!
 //! "Today" is the shop's calendar day, not UTC: timestamps are stored in UTC and shifted

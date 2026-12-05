@@ -1,4 +1,4 @@
-// Orders (P2/T21, docs/ui.md): All / Unpaid / Paid, with mark paid (optional UPI
+// Orders (docs/ui.md): All / Unpaid / Paid, with mark paid (optional UPI
 // reference), send reminder now, copy the UPI payment link, the QR and the quote PDF.
 
 import "./theme.css";

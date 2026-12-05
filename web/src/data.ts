@@ -1,4 +1,4 @@
-// Import data page (P1/T41): make an import file with the assistant or open one, check
+// Import data page: make an import file with the assistant or open one, check
 // it, import it, and export the shop's data. All text goes in through textContent.
 
 import "./theme.css";

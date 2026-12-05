@@ -1,4 +1,4 @@
-// Catalog page (P2/T23, docs/ui.md): products with stock filter tabs, search and category
+// Catalog page (docs/ui.md): products with stock filter tabs, search and category
 // filter; edit name, price, GST, HSN, unit and category; restock; stock count; add a
 // product; GST for a whole category. Stock status is shown in words, never colour alone.
 

@@ -221,7 +221,7 @@ function renderActions(a: Approval) {
   const approve = el("button", "primary", a.action_type === "send_quote" ? "Approve and send" : "Approve");
   reject.type = approve.type = "button";
   const buttons: HTMLElement[] = [reject];
-  // Editing a quote: its own screen (P1/T30).
+  // Editing a quote: its own screen.
   if (a.action_type === "send_quote") {
     const edit = el("a", "button", "Edit quote");
     edit.href = `/edit-quote.html?id=${a.id}`;

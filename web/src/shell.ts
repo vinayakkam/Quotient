@@ -2,7 +2,7 @@
 // search, notifications and theme toggle. Importing this module moves the page content
 // into <main>.
 //
-// #global-search is wired by search.ts (P2/T26); #notify-count by notify.ts (P1/T31).
+// #global-search is wired by search.ts; #notify-count by notify.ts.
 
 import "./shell.css";
 import { logout, requireLogin } from "./auth";
@@ -235,7 +235,7 @@ function mount() {
   frame.append(sidebar(), main);
   body.prepend(skip, topBar(), frame, tabBar());
   body.classList.add("has-shell", "shell-ready");
-  // Owner pages need a signed-in shop owner (P1/T38); show whose shop this is.
+  // Owner pages need a signed-in shop owner; show whose shop this is.
   requireLogin().then((me) => {
     if (!me) return;
     const side = document.querySelector(".sidebar");

@@ -1,4 +1,4 @@
-//! Tax invoice PDF for a paid order (P2/T28). Same A4 layout as the quote PDF (logo,
+//! Tax invoice PDF for a paid order. Same A4 layout as the quote PDF (logo,
 //! party boxes, ruled tables; doclayout.rs),
 //! with what a GST tax invoice needs: invoice number and date, the shop's and (B2B) the
 //! customer's GSTIN, place of supply, HSN per line, and the tax split as CGST + SGST when

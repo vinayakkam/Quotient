@@ -1,4 +1,4 @@
-// Global search (P2/T26) for the shell's top bar: one box over enquiries, orders,
+// Global search for the shell's top bar: one box over enquiries, orders,
 // customers and products (GET /api/search). ARIA combobox: results drop down grouped by
 // kind; arrow keys move, Enter opens, Escape closes. "/" or Ctrl/Cmd+K focuses it.
 

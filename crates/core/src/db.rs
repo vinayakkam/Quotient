@@ -1,4 +1,4 @@
-//! Database access on libSQL (P1/T39): local SQLite files in development and tests,
+//! Database access on libSQL: local SQLite files in development and tests,
 //! Turso (hosted libSQL) in production, with the same SQL.
 //!
 //! The API mirrors the small part of sqlx the code used before, so call sites read the

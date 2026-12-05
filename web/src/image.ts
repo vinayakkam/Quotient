@@ -22,7 +22,7 @@ function encode(canvas: HTMLCanvasElement, type: "image/png" | "image/jpeg"): Pr
   );
 }
 
-/// A shop logo (P2/T31). A picture that can be transparent (PNG, WebP, GIF, SVG) stays a
+/// A shop logo. A picture that can be transparent (PNG, WebP, GIF, SVG) stays a
 /// PNG with its transparent background, which the quote and invoice PDFs print on white.
 /// A photo, or a PNG over 1 MB, becomes a JPEG on white.
 export async function toLogo(file: File, max = 600): Promise<Blob> {

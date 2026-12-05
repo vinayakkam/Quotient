@@ -1,4 +1,4 @@
-// Approvals list (P2/T19): what waits for the owner, oldest first, with customer, age and
+// Approvals list: what waits for the owner, oldest first, with customer, age and
 // amount; each row opens P1's approval detail. A Decided tab shows recent decisions.
 
 import "./theme.css";

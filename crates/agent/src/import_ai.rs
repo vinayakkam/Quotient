@@ -1,4 +1,4 @@
-//! "Make JSON with AI" (P1/T41): turns anything the owner pastes (a supplier price list,
+//! "Make JSON with AI": turns anything the owner pastes (a supplier price list,
 //! CSV or spreadsheet rows, a WhatsApp message, notes) into the catalogue import file of
 //! quotient_core::transfer. The model only fills the file; the owner reviews it before
 //! importing, and the import validates every row again.

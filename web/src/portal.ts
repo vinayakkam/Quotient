@@ -1,4 +1,4 @@
-// Customer portal (P1/T42): a signed-in customer sees every shop on this Quotient and
+// Customer portal: a signed-in customer sees every shop on this Quotient and
 // opens a chat with one. All text goes in through textContent.
 
 import "./theme.css";

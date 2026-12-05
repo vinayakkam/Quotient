@@ -2,7 +2,7 @@
 
 body.has-shell { max-width: none; padding: 0; }
 
-/* Until shell.ts has built the app shell (P2/T35), the page stays hidden: otherwise every
+/* Until shell.ts has built the app shell, the page stays hidden: otherwise every
    load first paints the plain fallback nav and the unframed page, then jumps into the
    shell. If the script never runs, the fallback page appears after 3 s. */
 body:not(.shell-ready) { visibility: hidden; animation: shell-fallback 0s 3s forwards; }

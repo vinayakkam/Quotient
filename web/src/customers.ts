@@ -1,4 +1,4 @@
-// Customers (P2/T22): list with totals; detail with history, GSTIN and the customer chat
+// Customers: list with totals; detail with history, GSTIN and the customer chat
 // link (create, copy, revoke). `?id=` opens one directly.
 
 import "./theme.css";

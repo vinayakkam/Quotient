@@ -1,4 +1,4 @@
-// Sign in, or create a shop and its owner account (P1/T38). The server sets an HttpOnly
+// Sign in, or create a shop and its owner account. The server sets an HttpOnly
 // session cookie; this page never sees the token.
 
 import "./theme.css";
@@ -135,7 +135,7 @@ document.querySelector<HTMLFormElement>("#form-signup")!.addEventListener("submi
   );
 });
 
-// Customers (P1/T42): phone and password, then the portal of all shops.
+// Customers: phone and password, then the portal of all shops.
 let creating = false;
 const customerSwitch = document.querySelector<HTMLButtonElement>("#customer-switch")!;
 customerSwitch.addEventListener("click", () => {

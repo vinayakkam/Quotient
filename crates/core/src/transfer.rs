@@ -1,4 +1,4 @@
-//! Quick import and export of a shop's catalogue and customers as JSON (P1/T41).
+//! Quick import and export of a shop's catalogue and customers as JSON.
 //!
 //! The file uses shop words, not database units: prices in rupees, GST in percent.
 //!

@@ -132,7 +132,7 @@ pub async fn draft_quote(
     result
 }
 
-/// Where the time of one `draft_quote` went (P1/T13), for the time-saved metric.
+/// Where the time of one `draft_quote` went, for the time-saved metric.
 #[derive(Debug, Default)]
 struct Timing {
     parse_ms: u64,

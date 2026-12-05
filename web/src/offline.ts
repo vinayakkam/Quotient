@@ -1,4 +1,4 @@
-// Offline view (P2/T29): the dashboard and orders keep their last loaded data on this
+// Offline view: the dashboard and orders keep their last loaded data on this
 // device, so the owner can still read them without a network. The service worker never
 // caches /api (prices, stock and approvals must be live), so the copy lives here, is
 // shown only when the network fails, and is always marked stale with its time.

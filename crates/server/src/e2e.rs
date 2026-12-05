@@ -1,4 +1,4 @@
-//! P2/T13: the five demo scenarios (docs/plan.md §11) end to end through the HTTP API,
+//! The five demo scenarios (docs/plan.md §11) end to end through the HTTP API,
 //! on a fresh seeded database, with the Groq API replaced by a scripted local mock.
 //!
 //! 1. Normal enquiry: quote drafted, owner approves, customer gets PDF + UPI link.

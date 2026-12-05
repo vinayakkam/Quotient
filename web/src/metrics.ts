@@ -1,4 +1,4 @@
-// Metrics (P2/T24): all-time totals as stat tiles, then one small bar chart per measure
+// Metrics: all-time totals as stat tiles, then one small bar chart per measure
 // for each shop day. Monochrome (docs/ui.md): one series per chart, so no legend; the
 // title names it. Every bar shows its value on hover or keyboard focus, and the same
 // numbers are in a table below.

@@ -1,4 +1,4 @@
-//! Accounts for many shops on one Quotient (P1/T38): shops, their owners and login
+//! Accounts for many shops on one Quotient: shops, their owners and login
 //! sessions, in a small database of their own. Each shop's business data lives in a
 //! separate shop database with the normal schema, so one shop can never read another's.
 //!
