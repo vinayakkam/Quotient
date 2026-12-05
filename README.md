@@ -86,3 +86,10 @@ Requests without a valid Twilio signature are refused. Every other owner route n
 - Each shop has its own database, so no request can reach another shop's data.
 - Open to everyone: `/api/health`, sign-up and login, customer chat links (checked by their token), the WhatsApp webhooks (checked by Meta's or Twilio's signature), and the follow-up cron (checked by `CRON_SECRET`).
 - Each customer (`/api/chat`) and each WhatsApp number may send `CHAT_MESSAGES_PER_MINUTE` messages a minute (default 10), since every message costs a Groq call.
+
+## Contributing
+
+- One branch per task (`docs/TaskSplit.md`), a pull request into `main`; never commit to `main`.
+- Conventional Commits (`feat(agent): ...`, `fix(web): ...`, `docs: ...`), small and focused.
+- No AI attribution in commits, PR titles or descriptions (no `Co-Authored-By` assistant lines, no "Generated with" footers). Run `git config core.hooksPath .githooks` once per clone: the `commit-msg` hook rejects such lines, and CI (`no-ai-attribution`) checks every PR.
+- Before pushing: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `cd web && pnpm exec tsc --noEmit`.
