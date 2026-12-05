@@ -17,15 +17,17 @@ use crate::{Agent, AgentError, Client, ParseError, Run, parse_enquiry, shop_tool
 
 pub const SHOP_SYSTEM: &str = "You are the quoting assistant of a small Indian hardware and \
 building-materials shop. You get an enquiry id and the items a customer asked for.
-For every item: search_products to find it, then check_stock. If stock is short or zero, call \
-find_substitute. A substitute must be at least as capable as what was asked: the same or a larger \
+Be quick: start with ONE search_products call whose `queries` lists every item. Its results \
+already include stock_qty, so do not call check_stock or get_price for those products. When a \
+product's stock_qty is below the quantity asked, look at in_stock_alternatives_for_first (or call \
+find_substitute) and quote a safe substitute if there is one. A substitute must be at least as capable as what was asked: the same or a larger \
 size, gauge, thickness, amp or watt rating, grade or capacity, never smaller or lower-rated \
 (thinner wire or a lower-rated MCB can be unsafe). If no safe substitute is in stock, quote the \
 available quantity or leave the item out, and say so.
-Then call create_quote once with all lines. Use only product ids returned by search_products; \
-never guess ids or prices. Skip an item you cannot match and say so.
-Finish with a short summary for the shop owner: what was quoted, any substitutes or skipped \
-items, and the total in rupees. The owner reviews the draft before the customer sees it.";
+Then call create_quote once with all lines and a short note_for_owner naming any substitutes, \
+reduced quantities or skipped items; that ends your work. Use only product ids returned by \
+search_products; never guess ids or prices. Skip an item you cannot match and say so in the note. \
+If nothing can be quoted, do not call create_quote: reply with one sentence saying why.";
 
 /// Sent once when the agent ends without a quote although the customer asked for items.
 const NUDGE: &str = "You have not created a quote yet. Call create_quote now with every \
@@ -112,6 +114,7 @@ pub async fn draft_quote(
     let outcome = match &result {
         Ok(Outcome::Clarify { .. }) => "clarifying",
         Ok(Outcome::Quoted { .. }) => "quoted",
+        Ok(Outcome::NoQuote { in_catalogue: true, .. }) => "out_of_stock",
         Ok(Outcome::NoQuote { .. }) => "no_match",
         Err(FlowError::UnknownEnquiry(_)) => return result,
         Err(_) => "failed",
@@ -175,7 +178,8 @@ async fn draft_quote_timed(
     }
     enquiry::update_enquiry(pool, enquiry_id, "parsed", Some(&parsed_json)).await?;
 
-    let agent = Agent::new(client.clone(), SHOP_SYSTEM, shop_tools(pool.clone()));
+    let mut agent = Agent::new(client.clone(), SHOP_SYSTEM, shop_tools(pool.clone()));
+    agent.finish_on = Some("create_quote");
     let task = format!(
         "Enquiry id: {enquiry_id}\nCustomer message: {}\nRequested items: {}",
         enq.raw_text,
@@ -240,6 +244,9 @@ async fn draft_quote_timed(
         Some(mut quote) => {
             let quote_id = quote["id"].as_i64().unwrap_or_default();
             quote["status"] = json!("pending_approval");
+            // The model's note covers substitutes and skipped items; the lines and total
+            // come from the quote itself.
+            run.reply = owner_summary(&quote, &run.reply);
             let warnings = owner_warnings(pool, &quote, Some(parsed.items.len())).await?;
             let request = approval::request_approval(
                 pool,
@@ -265,10 +272,7 @@ async fn draft_quote_timed(
         None => {
             enquiry::update_enquiry(pool, enquiry_id, "failed", None).await?;
             let in_catalogue = run.tool_calls.iter().any(|(name, _, result)| {
-                name == "search_products"
-                    && result
-                        .as_ref()
-                        .is_ok_and(|r| r.as_array().is_some_and(|a| !a.is_empty()))
+                name == "search_products" && result.as_ref().is_ok_and(found_products)
             });
             Outcome::NoQuote {
                 summary: run.reply,
@@ -547,20 +551,21 @@ fn with_warnings(summary: &str, warnings: &[String]) -> String {
     )
 }
 
+/// "Rs 1,23,456.78", Indian digit grouping.
 fn rupees(paise: &Value) -> String {
-    let p = paise.as_i64().unwrap_or(0);
-    format!("Rs {}.{:02}", p / 100, p % 100)
+    quotient_core::activity::rupees(paise.as_i64().unwrap_or(0))
 }
 
 /// Customer-facing quote text, built from stored numbers only (no model output).
 pub fn quote_message(quote: &Value) -> String {
     let mut text = format!("Quotation #{}\n", quote["id"]);
     for l in quote["lines"].as_array().into_iter().flatten() {
+        // "- 10 kg Binding Wire: Rs 900.00"
         text += &format!(
-            "- {} x {} {}: {}\n",
+            "- {} {} {}: {}\n",
             l["qty"],
-            l["name"].as_str().unwrap_or(""),
             l["unit"].as_str().unwrap_or(""),
+            l["name"].as_str().unwrap_or(""),
             rupees(&l["amount_paise"])
         );
     }
@@ -573,8 +578,43 @@ pub fn quote_message(quote: &Value) -> String {
     text
 }
 
+/// "Quoted 6 kg Binding Wire and 2 bag OPC Cement, total Rs 1,234.00." plus the model's note.
+fn owner_summary(quote: &Value, note: &str) -> String {
+    let lines: Vec<String> = quote["lines"]
+        .as_array()
+        .map(|l| {
+            l.iter()
+                .map(|l| format!("{} {} {}", l["qty"], l["unit"].as_str().unwrap_or(""), l["name"].as_str().unwrap_or("")))
+                .collect()
+        })
+        .unwrap_or_default();
+    let total = quotient_core::activity::rupees(quote["total_paise"].as_i64().unwrap_or(0));
+    let base = format!("Quoted {}, total {total}.", lines.join(", "));
+    if note.trim().is_empty() { base } else { format!("{base} {}", note.trim()) }
+}
+
+/// A search result with at least one product: a plain list of products (one query), or
+/// a list of `{query, products}` (several queries).
+fn found_products(r: &Value) -> bool {
+    r.as_array().is_some_and(|a| {
+        a.iter().any(|x| match x.get("products") {
+            Some(p) => p.as_array().is_some_and(|p| !p.is_empty()),
+            None => true,
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn found_products_reads_both_search_shapes() {
+        use serde_json::json;
+        assert!(super::found_products(&json!([{ "id": 1 }])));
+        assert!(!super::found_products(&json!([])));
+        assert!(super::found_products(&json!([{ "query": "a", "products": [] }, { "query": "b", "products": [{ "id": 2 }] }])));
+        assert!(!super::found_products(&json!([{ "query": "a", "products": [] }])));
+    }
+
     use super::*;
     use crate::test_util::{answer, mock_chat};
 
@@ -648,7 +688,8 @@ mod tests {
                 .unwrap()
                 .contains("LED Bulb 9W")
         );
-        assert_eq!(summary, "Quoted 10 x LED Bulb 9W.");
+        // Written from the quote: the run ends at create_quote, without a summary call.
+        assert_eq!(summary, "Quoted 10 pcs LED Bulb 9W, total Rs 1,108.80.");
         assert_eq!(status(&pool, id).await, "quoted");
         let task = seen.lock().unwrap()[1]["messages"][1]["content"]
             .as_str()
@@ -900,15 +941,13 @@ mod tests {
     async fn agent_retries_leave_only_the_last_quote_for_approval() {
         let pool = seeded("supersede").await;
         let parsed = r#"{"items":[{"description":"LED bulb 9W","quantity":10,"unit":"pcs"}],"notes":null,"clarification":null}"#;
-        let quote = |id| {
-            call(
-                id,
-                "create_quote",
-                json!({ "enquiry_id": 5, "lines": [{ "product_id": 18, "qty": 10 }] }),
-            )
-        };
-        let (_, client) =
-            mock_chat(vec![answer(parsed), quote("a"), quote("b"), answer("done")]).await;
+        // Two create_quote calls in one reply: both quotes exist, only the last is sent.
+        let args = json!({ "enquiry_id": 5, "lines": [{ "product_id": 18, "qty": 10 }] }).to_string();
+        let twice = json!({ "choices": [{ "message": { "role": "assistant", "content": null, "tool_calls": [
+            { "id": "a", "type": "function", "function": { "name": "create_quote", "arguments": args } },
+            { "id": "b", "type": "function", "function": { "name": "create_quote", "arguments": args } }
+        ] } }] });
+        let (_, client) = mock_chat(vec![answer(parsed), twice]).await;
         let Outcome::Quoted { quote, .. } = draft_quote(&client, &pool, 5).await.unwrap() else {
             panic!()
         };
@@ -983,7 +1022,7 @@ mod tests {
         assert_eq!(quoted["outcome"], "quoted");
         assert_eq!(
             (quoted["model_calls"].clone(), quoted["tool_calls"].clone()),
-            (json!(3), json!(2))
+            (json!(2), json!(2))
         );
         let total = quoted["total_ms"].as_u64().unwrap();
         let parts = quoted["parse_ms"].as_u64().unwrap() + quoted["agent_ms"].as_u64().unwrap();

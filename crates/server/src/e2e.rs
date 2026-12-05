@@ -155,20 +155,18 @@ async fn five_demo_scenarios_through_the_api() {
         tool("search_products", json!({ "query": "PVC half inch" })),
         tool("create_quote", json!({ "enquiry_id": 7, "lines": [
             { "product_id": 1, "qty": 20 }, { "product_id": 7, "qty": 30 }] })),
-        answer("Quoted 20 PVC pipes and 30 elbows."),
         // Scenario 2, enquiry 8: PPC cement (25) is out of stock.
         parsed(json!([{ "description": "PPC cement", "quantity": 40, "unit": "bag" }]), None),
         tool("search_products", json!({ "query": "PPC cement" })),
         tool("check_stock", json!({ "product_id": 25 })),
         tool("find_substitute", json!({ "product_id": 25, "quantity": 40 })),
-        tool("create_quote", json!({ "enquiry_id": 8, "lines": [{ "product_id": 24, "qty": 40 }] })),
-        answer("PPC cement is out of stock; quoted OPC 53 grade instead."),
+        tool("create_quote", json!({ "enquiry_id": 8, "lines": [{ "product_id": 24, "qty": 40 }],
+            "note_for_owner": "PPC cement is out of stock; quoted OPC 53 grade instead." })),
         // Scenario 3, enquiry 9 asks a question; the answer becomes enquiry 10.
         parsed(json!([]), Some("Which blue pipe do you need: the 15 m garden hose or 20 mm conduit?")),
         parsed(json!([{ "description": "garden hose 15 m", "quantity": 10, "unit": "pcs" }]), None),
         tool("search_products", json!({ "query": "garden hose" })),
         tool("create_quote", json!({ "enquiry_id": 10, "lines": [{ "product_id": 5, "qty": 10 }] })),
-        answer("Quoted 10 garden hoses."),
     ])
     .await;
     // The test is "on this machine": a loopback peer with no proxy headers.
@@ -184,7 +182,7 @@ async fn five_demo_scenarios_through_the_api() {
     assert_eq!(a["payload"]["quote"]["total_paise"], 453_120);
     decide(&app, &a["id"], json!({ "decision": "approve" })).await;
     let sent = last_reply(&app, 1).await;
-    assert!(sent["text"].as_str().unwrap().contains("Total Rs 4531.20"), "{sent}");
+    assert!(sent["text"].as_str().unwrap().contains("Total Rs 4,531.20"), "{sent}");
     let quote_id = a["payload"]["quote_id"].as_i64().unwrap();
     assert_eq!(sent["pdf_url"], format!("/api/quotes/{quote_id}/pdf"));
     assert!(sent["upi_url"].as_str().unwrap().contains("am=4531.20"));
@@ -208,7 +206,7 @@ async fn five_demo_scenarios_through_the_api() {
     // 40 x 400 = 16000.00, GST 28% = 4480.00, total 20480.00.
     assert_eq!(replanned["payload"]["quote"]["total_paise"], 2_048_000);
     decide(&app, &replanned["id"], json!({ "decision": "approve" })).await;
-    assert!(last_reply(&app, 4).await["text"].as_str().unwrap().contains("Total Rs 20480.00"));
+    assert!(last_reply(&app, 4).await["text"].as_str().unwrap().contains("Total Rs 20,480.00"));
 
     // 3. Ambiguous -> clarifying question -> customer answers -> quote -> approved.
     let r = chat(&app, 5, "Bhaiya blue pipe chahiye, 10 piece").await;
@@ -219,7 +217,7 @@ async fn five_demo_scenarios_through_the_api() {
     let a = pending(&app, "send_quote").await;
     assert_eq!(a["payload"]["quote"]["lines"][0]["product_id"], 5);
     decide(&app, &a["id"], json!({ "decision": "approve" })).await;
-    assert_eq!(seen.lock().unwrap().len(), 15, "every scripted model reply was used");
+    assert_eq!(seen.lock().unwrap().len(), 12, "every scripted model reply was used");
 
     // 4. Unpaid -> reminder drafted -> owner approves -> sent -> payment received.
     let drafted = scheduler::run_once(&db, 0).await.unwrap();

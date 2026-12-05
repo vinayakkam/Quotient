@@ -89,7 +89,11 @@ function topBar() {
   const input = make("input");
   input.id = "global-search";
   input.type = "search";
-  input.placeholder = "Search enquiries, orders, customers or products";
+  // Phones have room for one word next to the bell and theme buttons.
+  const narrow = matchMedia("(max-width: 640px)");
+  const fit = () => (input.placeholder = narrow.matches ? "Search" : "Search enquiries, orders, customers or products");
+  fit();
+  narrow.addEventListener("change", fit);
   input.setAttribute("aria-label", "Search");
   search.append(icon("search"), input);
   attachSearch(input);

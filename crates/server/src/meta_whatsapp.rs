@@ -214,6 +214,7 @@ async fn reply(s: MetaState, meta: Meta, m: Incoming) {
         Some(body) => {
             let answer = async {
                 let customer_id = resolve_customer(&s.db, None, Some(&phone), m.name.as_deref()).await?;
+                crate::whatsapp::mark_inbound(&s.db, customer_id).await;
                 let llm = match s.llm.clone() {
                     Some(c) => c,
                     None => match llm_client(&s.db).await? {

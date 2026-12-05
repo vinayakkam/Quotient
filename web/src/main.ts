@@ -18,10 +18,11 @@ const KEY = "groq_api_key";
 const SECRETS = [KEY, "twilio_auth_token", "meta_access_token", "meta_app_secret", "meta_verify_token"];
 const PLAIN = ["groq_model", "shop_upi_id", "shop_name", "shop_address", "shop_gstin", "twilio_account_sid", "twilio_whatsapp_from", "public_base_url", "public_app_url", "meta_phone_number_id"];
 
+// Only speak up when the server cannot be reached.
 fetch("/api/health")
-  .then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
+  .then((r) => (r.ok ? "" : Promise.reject(r.status)))
   .then((text) => (statusEl.textContent = text))
-  .catch((err) => (statusEl.textContent = `unreachable (${err})`));
+  .catch((err) => (statusEl.textContent = `Server unreachable (${err}). `));
 
 function input(name: string): HTMLInputElement {
   return form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
@@ -101,7 +102,8 @@ function render(s: Settings) {
   );
   for (const [name, field] of Object.entries(s)) {
     const label = form.querySelector<HTMLSpanElement>(`[data-source="${name}"]`);
-    if (label) label.textContent = field.source ? `(from ${field.source})` : "(not set)";
+    const SOURCE: Record<string, string> = { settings: "", env: "(server default)", default: "(default)" };
+    if (label) label.textContent = field.source ? SOURCE[field.source] : "(not set)";
     // Some settings (shop type) are set elsewhere and have no field on this page.
     if (!form.querySelector(`input[name="${name}"]`)) continue;
     if (SECRETS.includes(name)) {

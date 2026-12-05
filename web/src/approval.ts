@@ -94,7 +94,9 @@ function quoteTable(q: Quote) {
     const product = el("div", "product");
     const text = el("div", "product-name");
     text.append(el("div", "", l.name));
-    if (l.sku) text.append(el("div", "meta", `SKU ${l.sku}`));
+    if (l.sku) text.append(el("div", "meta sku", `SKU ${l.sku}`));
+    // Phones hide the price and GST columns; the same facts go under the name.
+    text.append(el("div", "meta phone-only", `${rupees(l.unit_price_paise)} each · GST ${l.gst_rate_bps / 100}%`));
     product.append(thumb({ id: 0, name: l.name, category: "" }, null, 36), text);
     name.append(product);
     if (l.catalog_price_paise !== undefined && l.catalog_price_paise !== l.unit_price_paise) {

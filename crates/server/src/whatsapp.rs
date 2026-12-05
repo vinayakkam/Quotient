@@ -153,6 +153,7 @@ async fn webhook(
 
     let reply = async {
         let customer_id = resolve_customer(&s.db, None, Some(phone), name).await?;
+        mark_inbound(&s.db, customer_id).await;
         let llm = match s.llm.clone() {
             Some(c) => c,
             None => match llm_client(&s.db).await? {
@@ -335,13 +336,42 @@ async fn deliver(base: &str, twilio: &Twilio, phone: &str, text: &str) -> Result
     }
 }
 
+
+/// Note that the customer just wrote on WhatsApp (opens the 24-hour reply window).
+pub async fn mark_inbound(db: &SqlitePool, customer_id: i64) {
+    let details = json!({ "customer_id": customer_id });
+    if let Err(e) = audit::record(db, Actor::Customer, "whatsapp.received", &details).await {
+        tracing::warn!("audit whatsapp.received: {e}");
+    }
+}
+
+/// Did the customer write on WhatsApp in the last 24 hours?
+async fn wrote_recently(db: &SqlitePool, customer_id: i64) -> Result<bool, quotient_core::DbError> {
+    let (n,): (i64,) = quotient_core::db::query_as(
+        "SELECT COUNT(*) FROM audit_log
+         WHERE action = 'whatsapp.received' AND created_at >= datetime('now', '-24 hours')
+           AND json_extract(details_json, '$.customer_id') = ?",
+    )
+    .bind(customer_id)
+    .fetch_one(db)
+    .await?;
+    Ok(n > 0)
+}
+
 /// Send `text` to the customer's WhatsApp, if Meta or Twilio is configured and the customer has a
 /// phone number. Failures are audited, not returned: the quote already went to the chat.
+/// Only customers who wrote on WhatsApp in the last 24 hours are tried.
 pub async fn send(db: &SqlitePool, customer_id: i64, text: &str) {
     let result = async {
         let meta = settings::meta(db).await.map_err(|e| e.to_string())?;
         let twilio = settings::twilio(db).await.map_err(|e| e.to_string())?;
         if meta.is_none() && twilio.is_none() {
+            return Ok(None);
+        }
+        // WhatsApp lets a business write freely only within 24 hours of the customer's
+        // last message there. Customers of the web chat never wrote on WhatsApp: trying
+        // them only fails, and makes every approval wait for the round trip.
+        if !wrote_recently(db, customer_id).await.map_err(|e| e.to_string())? {
             return Ok(None);
         }
         let Some(phone) = customer::get_customer(db, customer_id)
@@ -564,7 +594,13 @@ mod tests {
         // Only this test sets TWILIO_API_BASE; the webhook tests never call Twilio.
         unsafe { std::env::set_var("TWILIO_API_BASE", &url) };
 
-        // Seed customer 1 has +919820011001.
+        // Customer 2 never wrote on WhatsApp: not tried, nothing logged.
+        send(&db, 2, "Quotation #2").await;
+        assert!(seen.lock().unwrap().is_empty());
+        assert_ne!(audit::list(&db, 1).await.unwrap().first().map(|e| e.action.clone()).as_deref(), Some("whatsapp.failed"));
+
+        // Seed customer 1 has +919820011001 and just wrote on WhatsApp.
+        mark_inbound(&db, 1).await;
         send(&db, 1, "Quotation #1").await;
         let body = seen.lock().unwrap()[0].clone();
         assert!(body.contains("To=whatsapp%3A%2B919820011001"), "{body}");

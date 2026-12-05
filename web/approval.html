@@ -50,6 +50,13 @@
         .actions { bottom: calc(68px + env(safe-area-inset-bottom)); }
         .who .right { text-align: left; }
       }
+      .phone-only { display: none; }
+      @media (max-width: 640px) {
+        .table-wrap th:nth-child(3), .table-wrap td:nth-child(3),
+        .table-wrap th:nth-child(4), .table-wrap td:nth-child(4),
+        .table-wrap .sku { display: none; }
+        .table-wrap .phone-only { display: block; }
+      }
     </style>
   </head>
   <body>

@@ -29,6 +29,8 @@ pub enum OrderError {
     AlreadyOrdered { quote_id: i64, order_id: i64 },
     #[error("quotation {0} was paid meanwhile, so it cannot be replaced; reject this one")]
     ReplacedPaid(i64),
+    #[error("quotation {0} was already replaced by another one; reject this one")]
+    AlreadyReplaced(i64),
     #[error("not enough stock for product {product_id}: need {requested}, have {available}")]
     InsufficientStock { product_id: i64, requested: i64, available: i64 },
     #[error(transparent)]
@@ -100,6 +102,14 @@ pub async fn reserve_stock(conn: &mut SqliteConnection, quote_id: i64) -> Result
 /// reminders closed. Returns the cancelled order. Runs inside the approval's transaction,
 /// before the new quote reserves stock, so the same items are not held twice.
 pub async fn cancel_for_replacement(conn: &mut SqliteConnection, quote_id: i64) -> Result<Option<i64>, OrderError> {
+    // Two "add items" requests for one quote: only the first approved may replace it.
+    let (quote_status,): (String,) = crate::db::query_as("SELECT status FROM quotes WHERE id = ?")
+        .bind(quote_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    if quote_status == "superseded" {
+        return Err(OrderError::AlreadyReplaced(quote_id));
+    }
     let order: Option<(i64, String, String)> =
         crate::db::query_as("SELECT id, status, payment_status FROM orders WHERE quote_id = ?")
             .bind(quote_id)
@@ -137,6 +147,16 @@ pub async fn cancel_for_replacement(conn: &mut SqliteConnection, quote_id: i64) 
         .bind(order_id)
         .execute(&mut *conn)
         .await?;
+    // A reminder already waiting for the owner would chase a cancelled order.
+    crate::db::query(
+        "UPDATE approvals
+         SET status = 'rejected', owner_note = 'order replaced', decided_at = datetime('now')
+         WHERE action_type = 'reminder' AND status = 'pending'
+           AND json_extract(payload_json, '$.order_id') = ?",
+    )
+    .bind(order_id)
+    .execute(&mut *conn)
+    .await?;
     Ok(Some(order_id))
 }
 
