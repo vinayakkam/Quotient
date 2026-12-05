@@ -106,13 +106,6 @@ hr { border: 0; border-top: 1px solid var(--border); }
 
 :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
-/* ---- Navigation (until the app shell replaces it) ---- */
-
-nav { display: flex; flex-wrap: wrap; gap: var(--space-4); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
-nav a { text-decoration: none; padding: var(--space-1) 0; color: var(--muted); }
-nav a:hover { color: var(--text); }
-nav a[aria-current="page"] { color: var(--text); font-weight: 700; border-bottom: 2px solid var(--text); }
-
 /* ---- Forms ---- */
 
 input, select, textarea, button { font: inherit; font-size: 15px; padding: 8px 12px; border-radius: var(--radius); min-height: 40px; }

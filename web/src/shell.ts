@@ -1,6 +1,6 @@
 // App shell (docs/ui.md §1): sidebar on desktop, bottom tab bar on phones, top bar with
-// search, notifications and theme toggle. Importing this module replaces the page's old
-// <nav aria-label="Pages"> and moves the page content into <main>.
+// search, notifications and theme toggle. Importing this module moves the page content
+// into <main>.
 //
 // #global-search is wired by search.ts (P2/T26); #notify-count by notify.ts (P1/T31).
 
@@ -220,11 +220,9 @@ function isCustomerView() {
 function mount() {
   const body = document.body;
   if (isCustomerView()) {
-    body.querySelector('nav[aria-label="Pages"]')?.remove();
     body.classList.add("shell-ready");
     return;
   }
-  body.querySelector('nav[aria-label="Pages"]')?.remove();
   const main = make("main", "content");
   main.id = "content";
   for (const node of [...body.childNodes]) {
