@@ -142,7 +142,8 @@ function bubble(m: Message) {
     const files = el("div", "files");
     if (m.pdf_url) {
       const invoice = m.pdf_url.endsWith("/invoice.pdf");
-      const a = link(m.pdf_url, invoice ? "Download tax invoice" : "Quotation PDF");
+      const label = invoice ? "Download tax invoice" : m.pdf_url.endsWith("/catalogue.pdf") ? "Catalogue PDF" : "Quotation PDF";
+      const a = link(m.pdf_url, label);
       a.className = "button";
       files.append(a);
     }
@@ -159,12 +160,38 @@ function bubble(m: Message) {
     }
     b.append(files);
   }
+  if (m.direction === "out") b.append(speakButton(m.text));
   const d = when(m.created_at);
   const valid = !Number.isNaN(d.getTime());
   const time = el("time", "time", valid ? TIME.format(d) : m.created_at);
   if (valid) time.dateTime = d.toISOString();
   b.append(time);
   return b;
+}
+
+/// Read a shop message aloud with the browser's voice, in the chosen language when the
+/// device has a voice for it.
+function speakButton(text: string) {
+  const btn = el("button", "speak");
+  btn.type = "button";
+  btn.title = "Read aloud";
+  btn.setAttribute("aria-label", "Read this message aloud");
+  btn.append(icon("speaker"));
+  if (!("speechSynthesis" in window)) btn.hidden = true;
+  btn.addEventListener("click", () => {
+    const synth = window.speechSynthesis;
+    if (synth.speaking) {
+      synth.cancel();
+      return;
+    }
+    const u = new SpeechSynthesisUtterance(text);
+    const script = /[\u0C80-\u0CFF]/.test(text) ? "kn-IN" : /[\u0900-\u097F]/.test(text) ? "hi-IN" : lang.value || "en-IN";
+    u.lang = script;
+    const voice = synth.getVoices().find((v) => v.lang.replace("_", "-").startsWith(script.slice(0, 2)));
+    if (voice) u.voice = voice;
+    synth.speak(u);
+  });
+  return btn;
 }
 
 function typing() {

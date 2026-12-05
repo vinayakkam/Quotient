@@ -42,8 +42,12 @@
       .install-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border); }
       .install-row .meta { margin: 0; }
 
-      #thread { flex: 1; overflow-y: auto; padding: var(--space-4); display: flex; flex-direction: column; gap: 6px; background: var(--surface); overscroll-behavior: contain; }
+      .chat > * { flex-shrink: 0; }
+      #thread { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: var(--space-4); display: flex; flex-direction: column; gap: 6px; background: var(--surface); overscroll-behavior: contain; }
       .day { align-self: center; font-size: 12px; font-weight: 600; color: var(--muted); padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); margin: var(--space-2) 0; }
+      .msg .speak { display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; margin: 6px 6px 0 0; border-radius: 999px; vertical-align: middle; box-shadow: none; }
+      .msg .speak svg { width: 16px; height: 16px; }
+      .msg .speak[hidden] { display: none; }
       .msg { max-width: min(80%, 520px); padding: 8px 12px; border-radius: 16px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; }
       .msg.in { align-self: flex-end; background: var(--strong); color: var(--on-strong); border-bottom-right-radius: 4px; }
       .msg.out { align-self: flex-start; background: var(--bg); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
@@ -150,6 +154,7 @@
         <select id="lang" aria-label="Speech language">
           <option value="en-IN">EN</option>
           <option value="hi-IN">HI</option>
+          <option value="kn-IN">KN</option>
         </select>
         <button type="button" id="mic" class="round" aria-pressed="false" aria-label="Speak"></button>
         <button type="submit" id="send" class="round" aria-label="Send"></button>
