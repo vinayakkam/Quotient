@@ -2,6 +2,38 @@
 
 AI operations copilot for Indian micro and small businesses: enquiry to quote to payment, with owner approval at every step. Built for TechSiege 2026.
 
+Live: [quotient-wine.vercel.app](https://quotient-wine.vercel.app)
+
+## Screenshots
+
+Owner dashboard: pending approvals, the latest customer chat and shop activity.
+
+![Owner dashboard](docs/screenshots/dashboard.webp)
+
+A Hinglish order quoted in about 3 seconds. PPC cement was out of stock, so the assistant chose OPC 53 Grade; 1 sq mm wire became 1.5 sq mm (substitutes are only ever the same or a higher rating). The owner approves, edits or rejects.
+
+![Approval screen](docs/screenshots/approval.webp)
+
+The customer's phone: quote card with UPI payment, My orders, and phone sign-in.
+
+<p>
+  <img src="docs/screenshots/phone-quote.webp" alt="Quote card with UPI payment" width="260">
+  <img src="docs/screenshots/phone-orders.webp" alt="My orders" width="260">
+  <img src="docs/screenshots/phone-login.webp" alt="Customer sign-in" width="260">
+</p>
+
+GST tax invoice, sent to the customer's chat when the order is marked paid (UPI, cash or card).
+
+![GST tax invoice](docs/screenshots/invoice.webp)
+
+Metrics, and the dashboard in dark mode.
+
+![Metrics](docs/screenshots/metrics.webp)
+
+![Dashboard in dark mode](docs/screenshots/dashboard-dark.webp)
+
+Screenshots use a demo shop; the GSTIN and UPI ID are made up.
+
 ## Layout
 
 | Path | Contents | Owner |
