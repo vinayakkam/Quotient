@@ -55,7 +55,7 @@ let dialog: HTMLDialogElement | null = null;
 /// Opens the dialog; `onDone` runs after an enquiry was saved (to refresh the page).
 async function openNewEnquiry(onDone?: () => void) {
   dialog?.remove();
-  const d = el("dialog", "token-dialog enquiry-dialog");
+  const d = el("dialog", "dialog-panel enquiry-dialog");
   dialog = d;
   d.setAttribute("aria-labelledby", "ne-title");
   const form = el("form");
