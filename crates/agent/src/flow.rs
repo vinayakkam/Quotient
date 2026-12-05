@@ -132,7 +132,7 @@ pub async fn draft_quote(
     result
 }
 
-/// Where the time of one `draft_quote` went (P1/T13), for the time-saved metric.
+/// Where the time of one `draft_quote` went, for the time-saved metric.
 #[derive(Debug, Default)]
 struct Timing {
     parse_ms: u64,
@@ -453,11 +453,31 @@ async fn owner_warnings(
 ) -> Result<Vec<String>, FlowError> {
     let lines = quote["lines"].as_array().cloned().unwrap_or_default();
     let mut warnings = Vec::new();
+    // Items added to an earlier quotation: approving replaces it, and the stock its
+    // unpaid order holds comes back first, so it counts as available here.
+    let replaced = match quote["enquiry_id"].as_i64() {
+        Some(e) => enquiry::replaces(pool, e).await?,
+        None => None,
+    };
+    let mut released: std::collections::HashMap<i64, i64> = Default::default();
+    if let Some(old) = replaced {
+        warnings.push(format!(
+            "The customer added items to quotation #{old}. Approving this replaces it: its unpaid order is cancelled and its stock released."
+        ));
+        let holds = quotient_core::order::order_for_quote(pool, old)
+            .await?
+            .is_some_and(|o| o.status != "cancelled" && o.payment_status == "unpaid");
+        if holds && let Some(q) = quote::get_quote(pool, old).await? {
+            for l in q.lines {
+                *released.entry(l.product_id).or_default() += l.qty;
+            }
+        }
+    }
     for l in &lines {
         let (Some(id), Some(qty)) = (l["product_id"].as_i64(), l["qty"].as_i64()) else {
             continue;
         };
-        let stock = catalog::check_stock(pool, id).await?.unwrap_or(0);
+        let stock = catalog::check_stock(pool, id).await?.unwrap_or(0) + released.get(&id).copied().unwrap_or(0);
         let name = l["name"].as_str().unwrap_or("item");
         if stock < qty {
             warnings.push(format!(
@@ -545,7 +565,7 @@ pub fn quote_message(quote: &Value) -> String {
         );
     }
     text += &format!(
-        "Subtotal {}, GST {}, Total {}.\nReply YES to confirm the order.",
+        "Subtotal {}, GST {}, Total {}.",
         rupees(&quote["subtotal_paise"]),
         rupees(&quote["tax_paise"]),
         rupees(&quote["total_paise"])

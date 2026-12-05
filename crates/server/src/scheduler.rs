@@ -1,4 +1,4 @@
-//! Background follow-up scheduler (P2/T10): every tick, give new unpaid orders a
+//! Background follow-up scheduler: every tick, give new unpaid orders a
 //! reminder and draft the reminders that are due into the owner's approval queue.
 //!
 //! FOLLOWUP_DELAY_MINUTES  minutes after an order before its reminder is due (default 2, a demo delay)

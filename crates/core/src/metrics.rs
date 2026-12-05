@@ -15,7 +15,7 @@ pub struct Metrics {
     pub orders: OrderMetrics,
 }
 
-/// From the agent's `enquiry.timing` entries (P1/T13), one per drafted enquiry.
+/// From the agent's `enquiry.timing` entries, one per drafted enquiry.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TimeMetrics {
     /// Enquiries the agent worked on, and how many ended in a quote for the owner.

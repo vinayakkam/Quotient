@@ -1,4 +1,4 @@
-//! Many shops on one server (P1/T38).
+//! Many shops on one server.
 //!
 //! Every shop keeps its own database with the normal schema; an accounts database holds
 //! shops, owners and sessions (quotient_core::accounts). This layer sits in front of the
@@ -10,7 +10,7 @@
 //! POST /api/auth/logout
 //! GET  /api/auth/me      {user_id, email, shop_id, shop_name}
 //!
-//! Customers (P1/T42) sign in with their phone and pick a shop from the portal:
+//! Customers sign in with their phone and pick a shop from the portal:
 //! POST /api/shopper/signup  {name, phone, password}   customer account, logged in
 //! POST /api/shopper/login   {phone, password}
 //! POST /api/shopper/logout
@@ -60,7 +60,7 @@ pub struct Tenants {
     llm: Option<Client>,
     shops: Arc<RwLock<HashMap<i64, (SqlitePool, Router)>>>,
     login_limit: Arc<RateLimit>,
-    /// New shops get a Turso database instead of a file from the template (P2/T33).
+    /// New shops get a Turso database instead of a file from the template.
     turso: Option<crate::turso::Turso>,
 }
 
@@ -375,7 +375,7 @@ async fn signed_in(t: &Tenants, headers: &HeaderMap) -> Result<Option<accounts::
     }
 }
 
-// ---- Customers: phone login and the shop portal (P1/T42) ----
+// ---- Customers: phone login and the shop portal ----
 
 #[derive(Deserialize)]
 struct ShopperSignup {
@@ -582,7 +582,7 @@ async fn dispatch(State(t): State<Tenants>, mut req: Request) -> Response {
     }
 }
 
-/// One follow-up pass over every shop, for Vercel Cron (P2/T34): on Vercel no timer runs
+/// One follow-up pass over every shop, for Vercel Cron: on Vercel no timer runs
 /// between requests. Needs `Authorization: Bearer $CRON_SECRET`, which Vercel sends
 /// itself when CRON_SECRET is set; without CRON_SECRET the route does not exist.
 async fn cron_followups(State(t): State<Tenants>, headers: HeaderMap) -> Response {

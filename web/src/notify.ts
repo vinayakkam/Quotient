@@ -1,4 +1,4 @@
-// Pending approvals (P1/T31): keeps the count on the bell, the phone tab bar and the
+// Pending approvals: keeps the count on the bell, the phone tab bar and the
 // installed app's icon, and shows a browser notification when a new approval arrives.
 // Runs on owner pages only (the shell imports it; the customer chat has no shell).
 

@@ -1,4 +1,4 @@
-//! The look shared by the quotation and the tax invoice (P1/T37): shop logo and details
+//! The look shared by the quotation and the tax invoice: shop logo and details
 //! with the document title in the header, two party boxes, a ruled item table that
 //! continues on new pages with its header repeated, and a totals block with the grand
 //! total on a black band. Black and white only, like the app.

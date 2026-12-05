@@ -1,4 +1,4 @@
-//! Quotient's API as a Vercel function (P2/T34). Vercel's Rust runtime builds this from
+//! Quotient's API as a Vercel function. Vercel's Rust runtime builds this from
 //! the repository-root Cargo.toml; `vercel.json` sends every `/api/...` request here.
 //! Shop and accounts databases must be on Turso (no disk on Vercel), and payment
 //! reminders run from Vercel Cron through `GET /api/cron/followups` (docs/vercel.md).

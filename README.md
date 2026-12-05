@@ -22,7 +22,7 @@ cargo run -p quotient-server   # API on http://localhost:3000
 cd web && pnpm install && pnpm dev   # web on http://localhost:5173, proxies /api to :3000
 ```
 
-Pages: `/dashboard.html` home (today's KPIs, pending approvals, latest chat, shop activity), `/approvals.html` waiting and decided approvals, `/enquiries.html` every enquiry with detail and retry, `/orders.html` orders with mark paid, send reminder and payment link, `/customers.html` customers with history, GSTIN and chat link, `/metrics.html` totals and per-day charts, `/audit.html` audit timeline filtered by who and what, `/` settings, `/chat.html` customer chat, `/owner.html` owner view (metrics, approval queue, orders with Mark paid, audit log), `/catalog.html` products, stock, GST and HSN, `/database.html` read-only view of every table. The search box in the top bar (`/` or Ctrl+K) finds enquiries, orders, customers and products from any owner page. **New enquiry** on the dashboard and enquiries page lets the owner type in a phone call or walk-in. Without a network, the dashboard and orders show the last loaded data under an Offline banner with its time; actions are off until the connection is back.
+Pages: `/dashboard.html` home (today's KPIs, pending approvals, latest chat, shop activity), `/approvals.html` waiting and decided approvals, `/enquiries.html` every enquiry with detail and retry, `/orders.html` orders with mark paid (UPI, cash or card), send reminder and payment link, `/customers.html` customers with history, GSTIN and chat link, `/metrics.html` totals and per-day charts, `/audit.html` audit timeline filtered by who and what, `/` settings, `/chat.html` customer chat (theme toggle, My orders with PDFs and Order again, Add items on an unpaid quote), `/catalog.html` products, stock, GST and HSN, `/database.html` read-only view of every table. The search box in the top bar (`/` or Ctrl+K) finds enquiries, orders, customers and products from any owner page. **New enquiry** on the dashboard and enquiries page lets the owner type in a phone call or walk-in. Without a network, the dashboard and orders show the last loaded data under an Offline banner with its time; actions are off until the connection is back.
 
 Inventory endpoints (owner only): `GET/POST /api/products`, `GET/PATCH /api/products/{id}` (name, unit, price, GST, HSN, category), `POST /api/products/{id}/restock` `{qty, note?}`, `PUT /api/products/{id}/stock` `{stock_qty, reason}`, `PUT /api/categories/{category}/gst` `{gst_rate_bps}`. Read-only database: `GET /api/db`, `GET /api/db/{table}?q=&limit=&offset=` (settings values are never shown). Every change is in the audit log; quotes already drafted keep their prices.
 
@@ -57,7 +57,7 @@ cargo run -p quotient-agent --bin quotient-cli -- --customer 1 "Need 20 PVC pipe
 
 ## Deploy
 
-Everything on Vercel with Turso: [docs/vercel.md](docs/vercel.md). Or the web app on Vercel with the API on the laptop through a tunnel: [docs/deploy.md](docs/deploy.md). Installs as an app on phones.
+On Vercel with Turso: [docs/vercel.md](docs/vercel.md). On a laptop: [docs/deploy.md](docs/deploy.md). Installs as an app on phones.
 
 ## Many shops
 
@@ -81,8 +81,15 @@ Requests without a valid Twilio signature are refused. Every other owner route n
 
 ## Security
 
-- Owners sign in with email and password (Argon2id hashes, session in an HttpOnly, SameSite=Lax cookie); customers of the portal have their own login and cookie, and neither works as the other (`docs/multi-shop.md`). `OWNER_TOKEN` and `ALLOWED_HOSTS` are no longer used.
+- Owners sign in with email and password (Argon2id hashes, session in an HttpOnly, SameSite=Lax cookie); customers of the portal have their own login and cookie, and neither works as the other (`docs/multi-shop.md`).
 - The server listens on `127.0.0.1` by default; `HOST=0.0.0.0` opens it to the network.
 - Each shop has its own database, so no request can reach another shop's data.
 - Open to everyone: `/api/health`, sign-up and login, customer chat links (checked by their token), the WhatsApp webhooks (checked by Meta's or Twilio's signature), and the follow-up cron (checked by `CRON_SECRET`).
 - Each customer (`/api/chat`) and each WhatsApp number may send `CHAT_MESSAGES_PER_MINUTE` messages a minute (default 10), since every message costs a Groq call.
+
+## Contributing
+
+- One branch per task (`docs/TaskSplit.md`), a pull request into `main`; never commit to `main`.
+- Conventional Commits (`feat(agent): ...`, `fix(web): ...`, `docs: ...`), small and focused.
+- No AI attribution in commits, PR titles or descriptions (no `Co-Authored-By` assistant lines, no "Generated with" footers). Run `git config core.hooksPath .githooks` once per clone: the `commit-msg` hook rejects such lines, and CI (`no-ai-attribution`) checks every PR.
+- Before pushing: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `cd web && pnpm exec tsc --noEmit`.

@@ -1,4 +1,4 @@
-//! Command-line test of the enquiry-to-draft-quote flow (P1/T6).
+//! Command-line test of the enquiry-to-draft-quote flow.
 //!
 //! quotient-cli --enquiry <id>                  quote an existing enquiry
 //! quotient-cli --customer <id> "<message>"     store a new enquiry and quote it

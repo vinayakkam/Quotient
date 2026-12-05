@@ -1,4 +1,4 @@
-//! P2/T13: the five demo scenarios (docs/plan.md §11) end to end through the HTTP API,
+//! The five demo scenarios (docs/plan.md §11) end to end through the HTTP API,
 //! on a fresh seeded database, with the Groq API replaced by a scripted local mock.
 //!
 //! 1. Normal enquiry: quote drafted, owner approves, customer gets PDF + UPI link.
@@ -23,7 +23,7 @@ use quotient_core::{SqlitePool, settings};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::{router, scheduler};
+use crate::scheduler;
 
 /// Local stand-in for Groq's chat completions: replies in script order, records requests.
 async fn mock_groq(script: Vec<Value>) -> (Arc<Mutex<Vec<Value>>>, Client) {
@@ -173,7 +173,7 @@ async fn five_demo_scenarios_through_the_api() {
     .await;
     // The test is "on this machine": a loopback peer with no proxy headers.
     let local: std::net::SocketAddr = "127.0.0.1:40000".parse().unwrap();
-    let app = router(db.clone(), Some(llm), crate::access::Guard::default())
+    let app = crate::shop_router(db.clone(), Some(llm))
         .layer(axum::extract::connect_info::MockConnectInfo(local));
 
     // 1. Normal enquiry -> quote -> owner approves -> customer gets PDF + UPI link.

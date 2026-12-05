@@ -2,7 +2,7 @@
    Monochrome: black, white and greys only. Status is shown with words, fill and
    outline, never with colour. Pages use these variables and classes, never raw colours.
    Theme: follows the system unless <html data-theme="light|dark"> is set (theme.ts).
-   Look (P1/T34): the mockup's bold style in black and white: 2px edges, hard offset
+   Look: the mockup's bold style in black and white: 2px edges, hard offset
    shadows, a display face for headings, white cards on a light grey page. */
 
 @import "@fontsource-variable/space-grotesk";
@@ -106,13 +106,6 @@ hr { border: 0; border-top: 1px solid var(--border); }
 
 :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
-/* ---- Navigation (until the app shell replaces it) ---- */
-
-nav { display: flex; flex-wrap: wrap; gap: var(--space-4); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
-nav a { text-decoration: none; padding: var(--space-1) 0; color: var(--muted); }
-nav a:hover { color: var(--text); }
-nav a[aria-current="page"] { color: var(--text); font-weight: 700; border-bottom: 2px solid var(--text); }
-
 /* ---- Forms ---- */
 
 input, select, textarea, button { font: inherit; font-size: 15px; padding: 8px 12px; border-radius: var(--radius); min-height: 40px; }
@@ -182,13 +175,12 @@ tbody tr:hover td { background: var(--surface); }
 .section-head h2 { margin: 0; flex: 1; }
 .icon-tile { display: inline-grid; place-items: center; width: 40px; height: 40px; flex: none; border: var(--edge) solid var(--text); border-radius: var(--radius); background: var(--strong); color: var(--on-strong); box-shadow: 2px 2px 0 var(--shadow); }
 
-/* Owner sign-in dialog (auth.ts). */
-.token-dialog { width: min(420px, calc(100vw - 32px)); padding: var(--space-5); border: var(--edge) solid var(--text); border-radius: var(--radius-lg); background: var(--bg); color: var(--text); box-shadow: 6px 6px 0 var(--shadow); }
-.token-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
-.token-dialog h2 { margin: 0 0 var(--space-2); }
-.token-dialog label { display: block; font-weight: 700; margin-top: var(--space-4); }
-.token-dialog input { width: 100%; margin-top: var(--space-1); }
-.token-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-5); }
+/* Dialog panel (new enquiry). */
+.dialog-panel { width: min(420px, calc(100vw - 32px)); padding: var(--space-5); border: var(--edge) solid var(--text); border-radius: var(--radius-lg); background: var(--bg); color: var(--text); box-shadow: 6px 6px 0 var(--shadow); }
+.dialog-panel::backdrop { background: rgb(0 0 0 / 0.55); }
+.dialog-panel h2 { margin: 0 0 var(--space-2); }
+.dialog-panel label { display: block; font-weight: 700; margin-top: var(--space-4); }
+.dialog-panel input { width: 100%; margin-top: var(--space-1); }
 
 /* New enquiry dialog (new-enquiry.ts), built on the sign-in dialog. */
 .enquiry-dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; }
@@ -241,7 +233,7 @@ tbody tr:hover td { background: var(--surface); }
 .tabs { display: inline-flex; gap: var(--space-1); padding: 4px; border: var(--edge) solid var(--text); border-radius: var(--radius); background: var(--bg); }
 .tabs button { border: 0; box-shadow: none; border-radius: 7px; background: transparent; color: var(--muted); min-height: 36px; }
 .tabs button:hover { background: var(--surface); color: var(--text); }
-.tabs button[aria-selected="true"] { color: var(--on-strong); background: var(--strong); }
+.tabs button[aria-selected="true"], .tabs button[aria-checked="true"] { color: var(--on-strong); background: var(--strong); }
 .tabs button:active { transform: none; }
 
 /* ---- Motion: none for people who ask for less ---- */
@@ -267,3 +259,33 @@ tbody tr:hover td { background: var(--surface); }
 .is-stale #content button:not([role="tab"]),
 .is-stale #content a.button { pointer-events: none; opacity: 0.45; }
 .is-stale #kpis > *, .is-stale #content .order { border-style: dashed; }
+
+/* Status lines take no room until they have something to say. */
+#flash:empty { display: none; }
+
+/* The Quotient mark (brand.ts). */
+.q-mark { display: block; width: 100%; height: 100%; }
+.q-mark rect { fill: var(--strong); }
+.q-mark .fg { fill: none; stroke: var(--on-strong); stroke-width: 5.5; }
+.q-mark .cut { stroke: var(--strong); stroke-width: 11; }
+
+/* Square icon button (theme toggle, bell, install). */
+.icon-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: var(--edge) solid var(--text);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 3px 3px 0 var(--shadow);
+  flex: none;
+}
+.icon-button:hover { background: var(--surface); }
+
+/* No sideways jump when a page grows past one screen. */
+html { scrollbar-gutter: stable; }

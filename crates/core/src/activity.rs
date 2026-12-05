@@ -1,4 +1,4 @@
-//! Shop activity feed (P2/T17): the audit log turned into short events for the dashboard's
+//! Shop activity feed: the audit log turned into short events for the dashboard's
 //! "Shop activity" card, newest first. Agent internals (tool calls, timings, parses) are
 //! left out; each event says what happened, to whom, and points at the records involved.
 

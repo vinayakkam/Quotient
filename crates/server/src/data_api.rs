@@ -1,4 +1,4 @@
-//! Quick JSON import and export of the catalogue and customers (P1/T41), owner only.
+//! Quick JSON import and export of the catalogue and customers, owner only.
 //!
 //! GET  /api/data/export    the shop's products and customers as a downloadable JSON file
 //! POST /api/data/import    the same JSON shape; adds new rows, updates known ones; per-row report

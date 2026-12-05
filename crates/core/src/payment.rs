@@ -112,9 +112,41 @@ pub async fn create_payment_link(
 /// The owner saw the money arrive: mark the order `paid` and `confirmed`, and close its
 /// enquiry. `reference` is the UPI transaction id (UTR) if the owner has it; it goes to the
 /// audit log. Paying twice or paying a cancelled order is refused.
+/// How a customer paid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Method {
+    #[default]
+    Upi,
+    Cash,
+    Card,
+}
+
+impl Method {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Method::Upi => "upi",
+            Method::Cash => "cash",
+            Method::Card => "card",
+        }
+    }
+}
+
+/// Paid by UPI; see `mark_paid_by`.
 pub async fn mark_paid(
     pool: &SqlitePool,
     order_id: i64,
+    reference: Option<&str>,
+) -> Result<Order, PaymentError> {
+    mark_paid_by(pool, order_id, Method::Upi, reference).await
+}
+
+/// The owner records the payment: UPI (reference = UTR), cash, or card on the shop's
+/// machine (reference = approval code or last digits).
+pub async fn mark_paid_by(
+    pool: &SqlitePool,
+    order_id: i64,
+    method: Method,
     reference: Option<&str>,
 ) -> Result<Order, PaymentError> {
     let reference = reference.map(str::trim).filter(|r| !r.is_empty());
@@ -138,10 +170,12 @@ pub async fn mark_paid(
     }
 
     let order: Order = crate::db::query_as(
-        "UPDATE orders SET payment_status = 'paid', status = 'confirmed', paid_at = datetime('now')
+        "UPDATE orders SET payment_status = 'paid', status = 'confirmed', paid_at = datetime('now'),
+                payment_method = ?
          WHERE id = ?
          RETURNING id, quote_id, status, payment_status, paid_at, created_at",
     )
+    .bind(method.as_str())
     .bind(order_id)
     .fetch_one(&mut *tx)
     .await?;
@@ -149,7 +183,7 @@ pub async fn mark_paid(
         .bind(enquiry_id)
         .execute(&mut *tx)
         .await?;
-    let details = json!({ "order_id": order_id, "amount_paise": total, "reference": reference });
+    let details = json!({ "order_id": order_id, "amount_paise": total, "method": method, "reference": reference });
     audit::record(&mut *tx, Actor::Owner, "order.paid", &details).await?;
 
     // Paid: nobody should be chased any more. Close waiting follow-ups and withdraw
@@ -319,6 +353,21 @@ mod tests {
         let log = audit::list(&pool, 1).await.unwrap();
         assert_eq!(log[0].action, "followup.cancelled");
         assert_eq!(log[0].details["reminder_approvals"], json!([reminder.id]));
+    }
+
+    #[tokio::test]
+    async fn cash_and_card_are_recorded() {
+        let (pool, id) = order("pay-cash").await;
+        mark_paid_by(&pool, id, Method::Cash, None).await.unwrap();
+        let (m,): (Option<String>,) = crate::db::query_as("SELECT payment_method FROM orders WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(m.as_deref(), Some("cash"));
+        assert_eq!(audit::list(&pool, 5).await.unwrap().iter().find(|e| e.action == "order.paid").unwrap().details["method"], json!("cash"));
+        let listed = crate::order::list_orders(&pool, 10).await.unwrap();
+        assert_eq!(listed.iter().find(|o| o.id == id).unwrap().payment_method.as_deref(), Some("cash"));
     }
 
     #[tokio::test]

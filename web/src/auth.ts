@@ -1,4 +1,4 @@
-// Owner sign-in (P1/T38): the server keeps the login in an HttpOnly session cookie, which
+// Owner sign-in: the server keeps the login in an HttpOnly session cookie, which
 // the browser sends with every same-site request. When it is missing or expired, the API
 // answers 401 "login required" and this sends the owner to the sign-in page.
 

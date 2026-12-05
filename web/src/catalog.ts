@@ -1,4 +1,4 @@
-// Catalog page (P2/T23, docs/ui.md): products with stock filter tabs, search and category
+// Catalog page (docs/ui.md): products with stock filter tabs, search and category
 // filter; edit name, price, GST, HSN, unit and category; restock; stock count; add a
 // product; GST for a whole category. Stock status is shown in words, never colour alone.
 
@@ -225,6 +225,7 @@ async function load() {
       api<{ product_id: number; updated_at: string }[]>("/api/product-images").catch(() => []),
     ]);
     photos = new Map(images.map((i) => [i.product_id, i.updated_at]));
+    if (!params.size) fillCategories(list);
     const shown = list.filter((p) => {
       const level = stockLevel(p);
       return stockFilter === "all" || level === stockFilter || (stockFilter === "low" && level === "out");
@@ -247,7 +248,10 @@ async function load() {
 
 /// Category dropdown from all products (unfiltered).
 async function loadCategories() {
-  const all = await api<Product[]>("/api/products");
+  fillCategories(await api<Product[]>("/api/products"));
+}
+
+function fillCategories(all: Product[]) {
   const cats = [...new Set(all.map((p) => p.category))].sort();
   const keep = category.value;
   category.replaceChildren(el("option", undefined, "All categories"), ...cats.map((c) => el("option", undefined, c)));
@@ -290,7 +294,8 @@ function buildAddForm() {
       addForm.reset();
       gst.value = "18";
       stock.value = "0";
-      await loadCategories();
+      // Unfiltered, run()'s reload refreshes the categories itself.
+      if (search.value.trim() || category.value) await loadCategories();
     });
   });
 }
@@ -330,4 +335,4 @@ buildAddForm();
 buildGstForm();
 // `?q=` from the global search opens the catalog already filtered to that product.
 search.value = new URLSearchParams(location.search).get("q") ?? "";
-loadCategories().then(load).catch((e) => fail((e as Error).message));
+load();

@@ -26,7 +26,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use quotient_agent::{ChatReply, Client, handle_message, llm_client};
+use quotient_agent::{ChatReply, Client, add_to_quote, handle_message, llm_client};
 use quotient_core::{
     SqlitePool,
     chat::{self, ChatMessage},
@@ -52,6 +52,7 @@ pub fn router(db: SqlitePool, llm: Option<Client>) -> Router {
         .route("/api/customers/{id}/link", post(create).delete(revoke))
         .route("/api/c/{token}", get(me))
         .route("/api/c/{token}/messages", post(send))
+        .route("/api/c/{token}/quotes/{id}/add", post(add_items))
         .route("/api/c/{token}/quotes/{id}/pdf", get(quote_pdf))
         .route("/api/c/{token}/orders/{id}/payment-qr.svg", get(payment_qr))
         .route("/api/c/{token}/orders/{id}/invoice.pdf", get(invoice_pdf))
@@ -135,8 +136,9 @@ async fn me(
         .collect();
     Ok(Json(json!({
         "customer": { "name": c.name },
-        "shop": { "name": shop.name },
+        "shop": { "name": shop.name, "address": shop.address, "gstin": shop.gstin },
         "messages": messages,
+        "quotes": customer::sent_quote_ids(&s.db, c.id).await?,
     })))
 }
 
@@ -159,16 +161,39 @@ async fn send(
             "too many messages; wait a minute".into(),
         ));
     }
-    let llm = match s.llm.clone() {
-        Some(l) => l,
+    let llm = assistant(&s).await?;
+    let mut reply = handle_message(&llm, &s.db, c.id, &m.message).await?;
+    reply.reply = reply.reply.map(|r| rewrite(&public_token(&tag, &token), r));
+    Ok(Json(reply))
+}
+
+async fn assistant(s: &LinkState) -> Result<Client, ApiError> {
+    match s.llm.clone() {
+        Some(l) => Ok(l),
         None => llm_client(&s.db).await?.ok_or_else(|| {
             ApiError(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "the shop's assistant is offline; try again later".into(),
             )
-        })?,
-    };
-    let mut reply = handle_message(&llm, &s.db, c.id, &m.message).await?;
+        }),
+    }
+}
+
+/// More items for an unpaid quotation: the shop gets one combined request, and approving
+/// its quote replaces the old one.
+async fn add_items(
+    State(s): State<LinkState>,
+    tag: Option<Extension<ShopTag>>,
+    Path((token, id)): Path<(String, i64)>,
+    body: Result<Json<Inbound>, JsonRejection>,
+) -> Result<Json<ChatReply>, ApiError> {
+    let Json(m) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
+    let c = customer_for(&s.db, &token).await?;
+    if !s.limit.allow(&format!("customer:{}", c.id)) {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many messages; wait a minute".into()));
+    }
+    let llm = assistant(&s).await?;
+    let mut reply = add_to_quote(&llm, &s.db, c.id, id, &m.message).await?;
     reply.reply = reply.reply.map(|r| rewrite(&public_token(&tag, &token), r));
     Ok(Json(reply))
 }
@@ -267,7 +292,7 @@ async fn customer_quote(
 ) -> Result<Json<Value>, ApiError> {
     let c = customer_for(&s.db, &token).await?;
     if customer::of_quote(&s.db, id).await? != Some(c.id)
-        || quote::quote_status(&s.db, id).await?.as_deref() != Some("sent")
+        || !matches!(quote::quote_status(&s.db, id).await?.as_deref(), Some("sent" | "superseded"))
     {
         return Err(not_found());
     }
@@ -379,6 +404,7 @@ mod tests {
         let me = json_of(&b);
         assert_eq!(me["customer"]["name"], "Ramesh Patil");
         assert!(me["customer"].get("phone").is_none(), "only the name is shared");
+        assert_eq!(me["quotes"], json!([]), "a draft is not in the customer's orders");
         let pdf_url = me["messages"][0]["pdf_url"].as_str().unwrap();
         assert_eq!(pdf_url, format!("/api/c/{token}/quotes/{}/pdf", own.id));
 
@@ -394,6 +420,8 @@ mod tests {
         assert_eq!(s, StatusCode::OK);
         assert_eq!(json_of(&b)["lines"][0]["qty"], 1);
         assert_eq!(json_of(&b)["order"], Value::Null);
+        let (_, b) = call(&app, "GET", &format!("/api/c/{token}"), None).await;
+        assert_eq!(json_of(&b)["quotes"], json!([own.id]), "only this customer's sent quotes");
         let (s, b) = call(&app, "GET", &format!("/api/quotes/{}", other.id), None).await;
         assert_eq!((s, json_of(&b)["id"].clone()), (StatusCode::OK, json!(other.id)));
 

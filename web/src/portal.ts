@@ -1,8 +1,9 @@
-// Customer portal (P1/T42): a signed-in customer sees every shop on this Quotient and
+// Customer portal: a signed-in customer sees every shop on this Quotient and
 // opens a chat with one. All text goes in through textContent.
 
 import "./theme.css";
 import "./theme";
+import { themeButton } from "./theme-button";
 
 type Shop = { id: number; name: string; type: string | null; address: string | null; has_logo: boolean };
 type Me = { id: number; phone: string; name: string };
@@ -109,3 +110,5 @@ async function start() {
 start().catch((err) => {
   grid.replaceChildren(el("p", "error", `Cannot load shops: ${(err as Error).message}`));
 });
+
+document.querySelector(".top-actions")!.prepend(themeButton());

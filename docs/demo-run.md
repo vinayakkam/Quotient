@@ -72,9 +72,9 @@ half inch". Expect "Quote drafted" with a link to review it, and nothing in any 
 | 4.1 | Laptop | Wait the follow-up delay after scenario 1 (on Vercel, run the cron by hand, step 5 above) | A reminder approval appears |
 | 4.2 | Laptop | Approve the reminder (or **Send reminder** on Orders) | Phone gets the reminder with the UPI link |
 | 4.3 | Phone | Tap **Pay now** | The UPI app opens with the shop, amount and note filled in. Do not pay |
-| 4.4 | Laptop | Orders → **Mark paid** with a UPI reference | Order paid; reminders stop |
+| 4.4 | Laptop | Orders → **Mark paid**, pick UPI, Cash or Card, add the reference | Order paid with its method; reminders stop |
 | 4.5 | Phone | Look at the chat | "Payment received" with **Tax invoice PDF** |
-| 4.6 | Phone | Open the invoice | Invoice number, both GSTINs, place of supply, HSN, CGST + SGST, total in words, the UPI reference |
+| 4.6 | Phone | Open the invoice | Invoice number, both GSTINs, place of supply, HSN, CGST + SGST, total in words, how it was paid and the reference |
 
 ### 5. Audit log and metrics
 

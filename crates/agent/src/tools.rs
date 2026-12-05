@@ -173,7 +173,7 @@ fn create_quote(pool: SqlitePool) -> Tool {
                         Ok(LineInput {
                             product_id: int_arg(l, "product_id")?,
                             qty: int_arg(l, "qty")?,
-                            // The model never sets prices; overrides are owner edits (P1/T8).
+                            // The model never sets prices; overrides are owner edits.
                             unit_price_paise: None,
                         })
                     })

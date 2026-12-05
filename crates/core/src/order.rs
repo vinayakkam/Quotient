@@ -27,6 +27,8 @@ pub enum OrderError {
     QuoteClosed { quote_id: i64, status: String },
     #[error("quote {quote_id} already has order {order_id}")]
     AlreadyOrdered { quote_id: i64, order_id: i64 },
+    #[error("quotation {0} was paid meanwhile, so it cannot be replaced; reject this one")]
+    ReplacedPaid(i64),
     #[error("not enough stock for product {product_id}: need {requested}, have {available}")]
     InsufficientStock { product_id: i64, requested: i64, available: i64 },
     #[error(transparent)]
@@ -93,6 +95,51 @@ pub async fn reserve_stock(conn: &mut SqliteConnection, quote_id: i64) -> Result
     Ok(order)
 }
 
+/// The customer added items to `quote_id` and the combined quote is being approved: the
+/// old quote is `superseded`, its unpaid order `cancelled`, its stock given back and its
+/// reminders closed. Returns the cancelled order. Runs inside the approval's transaction,
+/// before the new quote reserves stock, so the same items are not held twice.
+pub async fn cancel_for_replacement(conn: &mut SqliteConnection, quote_id: i64) -> Result<Option<i64>, OrderError> {
+    let order: Option<(i64, String, String)> =
+        crate::db::query_as("SELECT id, status, payment_status FROM orders WHERE quote_id = ?")
+            .bind(quote_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    crate::db::query("UPDATE quotes SET status = 'superseded' WHERE id = ?")
+        .bind(quote_id)
+        .execute(&mut *conn)
+        .await?;
+    let Some((order_id, status, payment)) = order else { return Ok(None) };
+    if payment == "paid" {
+        return Err(OrderError::ReplacedPaid(quote_id));
+    }
+    if status == "cancelled" {
+        return Ok(None);
+    }
+    let (lines_json,): (String,) = crate::db::query_as("SELECT lines_json FROM quotes WHERE id = ?")
+        .bind(quote_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let lines: Vec<QuoteLine> = serde_json::from_str(&lines_json)
+        .map_err(|e| DbError::Decode(format!("quote {quote_id} lines_json: {e}").into()))?;
+    for line in &lines {
+        crate::db::query("UPDATE products SET stock_qty = stock_qty + ? WHERE id = ?")
+            .bind(line.qty)
+            .bind(line.product_id)
+            .execute(&mut *conn)
+            .await?;
+    }
+    crate::db::query("UPDATE orders SET status = 'cancelled' WHERE id = ?")
+        .bind(order_id)
+        .execute(&mut *conn)
+        .await?;
+    crate::db::query("UPDATE followups SET status = 'cancelled' WHERE order_id = ? AND status IN ('scheduled', 'drafted')")
+        .bind(order_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(Some(order_id))
+}
+
 /// `reserve_stock` in its own transaction.
 pub async fn create_order(pool: &SqlitePool, quote_id: i64) -> Result<Order, OrderError> {
     let mut tx = pool.begin().await?;
@@ -132,6 +179,8 @@ pub struct OrderSummary {
     pub status: String,
     pub payment_status: String,
     pub paid_at: Option<String>,
+    /// `upi`, `cash` or `card` once paid.
+    pub payment_method: Option<String>,
     pub created_at: String,
     /// Reminders sent to the customer for this order.
     pub reminders_sent: i64,
@@ -142,7 +191,7 @@ pub async fn list_orders(pool: &SqlitePool, limit: i64) -> Result<Vec<OrderSumma
     list_orders_by_payment(pool, None, limit).await
 }
 
-/// Orders newest first, only `unpaid` or `paid` ones when `payment` is given.
+/// Orders newest first; with `payment`, only `unpaid` or `paid` ones that are not cancelled.
 pub async fn list_orders_by_payment(
     pool: &SqlitePool,
     payment: Option<&str>,
@@ -150,14 +199,14 @@ pub async fn list_orders_by_payment(
 ) -> Result<Vec<OrderSummary>, DbError> {
     crate::db::query_as(
         "SELECT o.id, o.quote_id, q.enquiry_id, c.id AS customer_id, c.name AS customer_name,
-                q.total_paise, o.status, o.payment_status, o.paid_at, o.created_at,
+                q.total_paise, o.status, o.payment_status, o.paid_at, o.payment_method, o.created_at,
                 (SELECT COUNT(*) FROM followups f WHERE f.order_id = o.id AND f.status = 'sent')
                     AS reminders_sent
          FROM orders o
          JOIN quotes q ON q.id = o.quote_id
          JOIN enquiries e ON e.id = q.enquiry_id
          JOIN customers c ON c.id = e.customer_id
-         WHERE (?1 IS NULL OR o.payment_status = ?1)
+         WHERE (?1 IS NULL OR (o.payment_status = ?1 AND o.status != 'cancelled'))
          ORDER BY o.id DESC LIMIT ?2",
     )
     .bind(payment)

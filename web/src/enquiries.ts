@@ -1,4 +1,4 @@
-// Enquiries (P2/T20): every customer request, filtered by status, with a detail view
+// Enquiries: every customer request, filtered by status, with a detail view
 // (message, parsed items, quotes with PDF, history) and Retry for failed ones.
 // `?id=` opens one enquiry directly (search links here).
 
@@ -34,7 +34,7 @@ const STATUS: Record<string, string> = {
 };
 
 const flash = document.querySelector<HTMLParagraphElement>("#flash")!;
-// The owner types in a phone call or walk-in from here (P2/T27).
+// The owner types in a phone call or walk-in from here.
 document.querySelector("h1")?.after(newEnquiryButton(() => loadList()));
 const listEl = document.querySelector<HTMLDivElement>("#list")!;
 const countEl = document.querySelector<HTMLParagraphElement>("#count")!;

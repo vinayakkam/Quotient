@@ -1,7 +1,7 @@
 import "./theme.css";
 import "./theme";
 import "./shell";
-import { icon } from "./shell";
+import { icon } from "./icons";
 import { authFetch } from "./auth";
 import { toLogo } from "./image";
 
@@ -225,7 +225,7 @@ document.querySelector("#wa-test")!.addEventListener("click", async () => {
 
 loadWhatsApp().catch((err) => (waStatus.textContent = `WhatsApp status unavailable: ${(err as Error).message}`));
 
-// Shop logo for quotes and invoices (P1/T37, P2/T31): at most 600 px, a PNG when the
+// Shop logo for quotes and invoices: at most 600 px, a PNG when the
 // picture can be transparent (printed on white in the PDFs), else a JPEG.
 const logoBox = document.querySelector<HTMLSpanElement>("#logo-box")!;
 const logoFile = document.querySelector<HTMLInputElement>("#logo-file")!;
@@ -236,7 +236,7 @@ async function loadLogo() {
   const res = await authFetch(`/api/shop/logo?t=${Date.now()}`);
   if (logoUrl) URL.revokeObjectURL(logoUrl);
   logoUrl = null;
-  if (!res.ok) {
+  if (!res.ok || res.status === 204) {
     logoBox.replaceChildren("No logo");
     logoRemove.hidden = true;
     return;

@@ -1,4 +1,4 @@
-// Dashboard (P2/T18, docs/ui.md §1): four KPI cards for today against yesterday, pending
+// Dashboard (docs/ui.md §1): four KPI cards for today against yesterday, pending
 // approvals with customer and age, the latest customer conversation, and shop activity.
 // Refreshes every 15 s. All text goes in through textContent, never innerHTML.
 
@@ -36,7 +36,7 @@ type Activity = { title: string; detail: string; customer: string | null; at: st
 
 const REFRESH_MS = 15_000;
 const flash = document.querySelector<HTMLParagraphElement>("#flash")!;
-// The owner types in a phone call or walk-in from here (P2/T27).
+// The owner types in a phone call or walk-in from here.
 document.querySelector("h1")?.after(newEnquiryButton(() => load()));
 const kpisEl = document.querySelector<HTMLElement>("#kpis")!;
 const pendingEl = document.querySelector<HTMLDivElement>("#pending")!;

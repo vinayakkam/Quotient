@@ -1,6 +1,6 @@
 //! The Quotient API as a library: `serve` runs it on a laptop or container host
 //! (src/main.rs), and the Vercel function (api/main.rs at the repository root) wraps
-//! `app_from_env` (P2/T34).
+//! `app_from_env`.
 
 use axum::{
     Extension, Json, Router,
@@ -45,7 +45,7 @@ pub mod scheduler;
 /// shop databases go, Turso, and (locally) the database from before accounts. Used by the
 /// long-running server and by the Vercel function (api/main.rs at the repository root).
 pub async fn app_from_env() -> Result<(Router, tenants::Tenants), String> {
-    // Many shops (P1/T38): an accounts database plus one database per shop. The existing
+    // Many shops: an accounts database plus one database per shop. The existing
     // DATABASE_URL database becomes the first shop, kept for its owner's first sign-up.
     let accounts_url = std::env::var("ACCOUNTS_DATABASE_URL").unwrap_or_else(|_| "sqlite://accounts.db".into());
     let accounts = quotient_core::accounts::connect(&accounts_url)
@@ -103,14 +103,6 @@ pub(crate) fn shop_router(db: SqlitePool, llm: Option<quotient_agent::Client>) -
         .merge(chat::router(db, llm))
 }
 
-/// Single-shop API as before accounts: this machine or the owner token only. Kept for
-/// tests of the shop routes.
-#[cfg(test)]
-fn router(db: SqlitePool, llm: Option<quotient_agent::Client>, guard: access::Guard) -> Router {
-    shop_router(db.clone(), llm)
-        .layer(axum::middleware::from_fn_with_state(guard, access::require_owner))
-        .layer(axum::middleware::from_fn_with_state(access::Hosts::from_env(db), access::check_host))
-}
 
 fn app(db: SqlitePool) -> Router {
     Router::new()
@@ -351,12 +343,16 @@ async fn remind_order(
 
 #[derive(serde::Deserialize)]
 struct PaidBody {
-    /// UPI transaction id (UTR), if the owner has it.
+    /// `upi` (default), `cash` or `card`.
+    #[serde(default)]
+    method: payment::Method,
+    /// UPI transaction id (UTR) or card approval code, if the owner has it.
     #[serde(default)]
     reference: Option<String>,
 }
 
-/// Owner marks the order paid. Body `{}` or `{"reference": "<UTR>"}`; returns the order.
+/// Owner marks the order paid. Body `{}`, `{"method": "cash"}` or
+/// `{"method": "upi", "reference": "<UTR>"}`; returns the order.
 async fn mark_paid(
     State(db): State<SqlitePool>,
     tag: Option<Extension<access::ShopTag>>,
@@ -364,7 +360,8 @@ async fn mark_paid(
     body: Result<Json<PaidBody>, JsonRejection>,
 ) -> Result<Json<Order>, ApiError> {
     let Json(body) = body.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.body_text()))?;
-    let order = payment::mark_paid(&db, id, body.reference.as_deref()).await?;
+    let reference = if body.method == payment::Method::Cash { None } else { body.reference.as_deref() };
+    let order = payment::mark_paid_by(&db, id, body.method, reference).await?;
     // The payment stands even if the thank-you message cannot be stored.
     match payment::send_receipt(&db, id).await {
         // Also on WhatsApp. Twilio cannot fetch the PDF from this laptop, so the message
@@ -707,12 +704,15 @@ mod tests {
         let (s, body) = call(&app, "POST", &paid, Some(json!({"reference": 5}))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
         assert!(body["error"].is_string());
+        let (s, _) = call(&app, "POST", &paid, Some(json!({"method": "cheque"}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "only upi, cash or card");
 
         // The order was just paid: it is in the paid list, and a reminder is refused.
         let (s, unpaid) = call(&app, "GET", "/api/orders?payment=unpaid", None).await;
         assert_eq!((s, unpaid.as_array().map(Vec::len)), (StatusCode::OK, Some(0)));
         let (_, paid_list) = call(&app, "GET", "/api/orders?payment=paid", None).await;
         assert_eq!(paid_list[0]["id"], json!(order_id));
+        assert_eq!(paid_list[0]["payment_method"], json!("upi"));
         let (s, _) = call(&app, "POST", &format!("/api/orders/{order_id}/remind"), None).await;
         assert_eq!(s, StatusCode::CONFLICT);
         assert_eq!(call(&app, "GET", "/api/orders?payment=maybe", None).await.0, StatusCode::BAD_REQUEST);

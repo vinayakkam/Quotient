@@ -1,4 +1,4 @@
-//! One search across enquiries, orders, customers and products (P2/T17), for the top
+//! One search across enquiries, orders, customers and products, for the top
 //! bar's search box. Text matches names, enquiry text, SKU, HSN, phone and GSTIN;
 //! "ORD-21", "order 21", "Q-9", "ENQ-7" or "#7" also jump to that record by id.
 

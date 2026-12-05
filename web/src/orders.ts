@@ -1,4 +1,4 @@
-// Orders (P2/T21, docs/ui.md): All / Unpaid / Paid, with mark paid (optional UPI
+// Orders (docs/ui.md): All / Unpaid / Paid, with mark paid (optional UPI
 // reference), send reminder now, copy the UPI payment link, the QR and the quote PDF.
 
 import "./theme.css";
@@ -16,9 +16,12 @@ type Order = {
   status: string;
   payment_status: string;
   paid_at: string | null;
+  payment_method: "upi" | "cash" | "card" | null;
   created_at: string;
   reminders_sent: number;
 };
+
+const METHOD: Record<string, string> = { upi: "UPI", cash: "Cash", card: "Card" };
 
 const flash = document.querySelector<HTMLParagraphElement>("#flash")!;
 const listEl = document.querySelector<HTMLDivElement>("#list")!;
@@ -54,7 +57,10 @@ function card(o: Order): HTMLElement {
   const paid = o.payment_status === "paid";
   const state = o.status === "cancelled" ? el("span", "badge", "Cancelled") : paid ? el("span", "badge", "Paid") : el("span", "badge strong", "Unpaid");
   right.append(el("div", undefined, rupees(o.total_paise)), state);
-  if (paid && o.paid_at) right.append(el("div", "meta", ago(o.paid_at)));
+  if (paid && o.paid_at) {
+    const how = o.payment_method ? `${METHOD[o.payment_method]} · ` : "";
+    right.append(el("div", "meta", `${how}${ago(o.paid_at)}`));
+  }
   top.append(left, right);
   box.append(top);
 
@@ -91,14 +97,33 @@ function card(o: Order): HTMLElement {
     markPaid.addEventListener("click", () => {
       busy = true;
       const form = el("div", "pay");
+      // How it was paid: UPI (reference = UTR), cash, or card on the shop's machine.
+      const method = el("div", "tabs pay-method");
+      method.setAttribute("role", "radiogroup");
+      method.setAttribute("aria-label", `How order ${o.id} was paid`);
+      let chosen: "upi" | "cash" | "card" = "upi";
       const ref = el("input");
-      ref.placeholder = "UPI reference (optional)";
-      ref.setAttribute("aria-label", `UPI reference for order ${o.id}`);
       const confirm = el("button", "primary", "Confirm paid");
       confirm.type = "button";
       const cancel = el("button", undefined, "Cancel");
       cancel.type = "button";
-      form.append(ref, confirm, cancel);
+      const pick = (m: typeof chosen) => {
+        chosen = m;
+        for (const b of method.children) b.setAttribute("aria-checked", String((b as HTMLElement).dataset.m === m));
+        ref.hidden = m === "cash";
+        ref.placeholder = m === "card" ? "Card approval code (optional)" : "UPI reference (optional)";
+        ref.setAttribute("aria-label", `${m === "card" ? "Card approval code" : "UPI reference"} for order ${o.id}`);
+      };
+      for (const m of ["upi", "cash", "card"] as const) {
+        const b = el("button", undefined, METHOD[m]);
+        b.type = "button";
+        b.setAttribute("role", "radio");
+        b.dataset.m = m;
+        b.addEventListener("click", () => pick(m));
+        method.append(b);
+      }
+      pick("upi");
+      form.append(method, ref, confirm, cancel);
       actions.replaceWith(form);
       ref.focus();
       cancel.addEventListener("click", () => {
@@ -108,9 +133,10 @@ function card(o: Order): HTMLElement {
       confirm.addEventListener("click", async () => {
         confirm.disabled = true;
         try {
-          const body = ref.value.trim() ? { reference: ref.value.trim() } : {};
+          const reference = chosen === "cash" ? "" : ref.value.trim();
+          const body = reference ? { method: chosen, reference } : { method: chosen };
           await api(`/api/orders/${o.id}/paid`, { method: "POST", body: JSON.stringify(body) });
-          ok(`Order #${o.id} marked paid. Reminders stopped; the tax invoice went to ${o.customer_name}.`);
+          ok(`Order #${o.id} marked paid (${METHOD[chosen]}). Reminders stopped; the tax invoice went to ${o.customer_name}.`);
         } catch (e) {
           fail(`Order #${o.id}: ${(e as Error).message}`);
         }
@@ -130,7 +156,8 @@ async function load() {
     // One list, filtered here, so every tab still works from the offline copy.
     const { data: all, savedAt } = await cachedApi<Order[]>("/api/orders?limit=500");
     markStale(savedAt, load);
-    const shown = payment ? all.filter((o) => o.payment_status === payment) : all;
+    // Unpaid means still to collect: a cancelled order is only under All.
+    const shown = payment ? all.filter((o) => o.payment_status === payment && o.status !== "cancelled") : all;
     listEl.replaceChildren(...(shown.length ? shown.map(card) : [el("p", "empty", "No orders here.")]));
     if (focusId) {
       const target = document.getElementById(`order-${focusId}`);

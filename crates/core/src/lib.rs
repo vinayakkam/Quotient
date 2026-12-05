@@ -62,32 +62,39 @@ async fn migrate(pool: &SqlitePool) -> Result<(), DbError> {
         ),
         ("products", "hsn", "ALTER TABLE products ADD COLUMN hsn TEXT"),
         (
+            "orders",
+            "payment_method",
+            "ALTER TABLE orders ADD COLUMN payment_method TEXT",
+        ),
+        (
+            "enquiries",
+            "replaces_quote_id",
+            "ALTER TABLE enquiries ADD COLUMN replaces_quote_id INTEGER REFERENCES quotes(id)",
+        ),
+        (
             "customers",
             "portal_shopper_id",
             "ALTER TABLE customers ADD COLUMN portal_shopper_id INTEGER",
         ),
     ];
+    // One query for the columns already there, then one batch for what is missing plus
+    // the indexes on added columns: each statement is a network round trip on Turso.
+    let present: Vec<(String,)> = crate::db::query_as(
+        "SELECT m.name || '.' || p.name FROM sqlite_master m JOIN pragma_table_info(m.name) p
+         WHERE m.type = 'table' AND m.name IN ('customers', 'products', 'enquiries', 'orders')",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut batch = String::new();
     for (table, column, alter) in added {
-        let (present,): (i64,) = crate::db::query_as(
-            "SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?",
-        )
-        .bind(table)
-        .bind(column)
-        .fetch_one(pool)
-        .await?;
-        if present == 0 {
-            crate::db::raw_sql(alter)
-                .execute(pool)
-                .await?;
+        if !present.iter().any(|(c,)| *c == format!("{table}.{column}")) {
+            batch += alter;
+            batch += ";\n";
         }
     }
-    // Indexes on added columns, after the columns exist.
-    crate::db::raw_sql(
-        "CREATE UNIQUE INDEX IF NOT EXISTS customers_link_token ON customers(link_token);
-         CREATE UNIQUE INDEX IF NOT EXISTS customers_portal_shopper ON customers(portal_shopper_id);",
-    )
-    .execute(pool)
-    .await?;
+    batch += "CREATE UNIQUE INDEX IF NOT EXISTS customers_link_token ON customers(link_token);
+         CREATE UNIQUE INDEX IF NOT EXISTS customers_portal_shopper ON customers(portal_shopper_id);";
+    crate::db::raw_sql(&batch).execute(pool).await?;
     Ok(())
 }
 
@@ -111,6 +118,44 @@ pub async fn seed(pool: &SqlitePool) -> Result<bool, DbError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn old_database_gets_the_added_columns() {
+        let path = std::env::temp_dir().join(format!("quotient-old-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let url = format!("sqlite://{}", path.display());
+        // Today's schema without the columns added after the first release.
+        let old = connect(&url).await.unwrap();
+        crate::db::raw_sql(
+            "DROP INDEX customers_link_token; DROP INDEX customers_portal_shopper;
+             ALTER TABLE customers DROP COLUMN gstin; ALTER TABLE customers DROP COLUMN link_token;
+             ALTER TABLE customers DROP COLUMN portal_shopper_id; ALTER TABLE products DROP COLUMN hsn;
+             ALTER TABLE enquiries DROP COLUMN replaces_quote_id;
+             INSERT INTO customers (name, phone) VALUES ('Old', '+919800000000');",
+        )
+        .execute(&old)
+        .await
+        .unwrap();
+        drop(old);
+        let pool = connect(&url).await.unwrap();
+        let (n,): (i64,) = crate::db::query_as(
+            "SELECT COUNT(*) FROM pragma_table_info('customers') WHERE name IN ('gstin', 'link_token', 'portal_shopper_id')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(n, 3);
+        let (hsn,): (i64,) = crate::db::query_as("SELECT COUNT(*) FROM pragma_table_info('products') WHERE name = 'hsn'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(hsn, 1);
+        // Running again adds nothing and keeps the data.
+        let pool = connect(&url).await.unwrap();
+        let (rows,): (i64,) = crate::db::query_as("SELECT COUNT(*) FROM customers").fetch_one(&pool).await.unwrap();
+        assert_eq!(rows, 1);
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[tokio::test]
     async fn schema_applies_twice_and_enforces_constraints() {

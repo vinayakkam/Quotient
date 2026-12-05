@@ -28,7 +28,6 @@
       .row-form input.wide { width: 220px; }
       .table-wrap { overflow-x: auto; }
       .stock { display: inline-flex; gap: var(--space-2); align-items: center; }
-      #flash { min-height: 1.5em; }
       /* Phones: each product is a card with labelled fields instead of a wide table. */
       @media (max-width: 640px) {
         #products-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -46,7 +45,6 @@
     </style>
   </head>
   <body>
-    <nav aria-label="Pages"><a href="/">Settings</a><a href="/chat.html">Customer chat</a><a href="/owner.html">Owner</a><a href="/catalog.html" aria-current="page">Catalog</a><a href="/database.html">Database</a></nav>
     <h1>Catalog</h1>
     <p class="meta">Price, GST and HSN changes apply to new quotes; quotes already drafted keep their numbers. Every change is in the audit log.</p>
     <p id="flash" role="status"></p>

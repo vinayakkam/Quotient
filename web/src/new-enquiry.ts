@@ -1,4 +1,4 @@
-// New enquiry dialog (P2/T27): the owner types in a phone call or a walk-in. The
+// New enquiry dialog: the owner types in a phone call or a walk-in. The
 // customer is picked from the list, or added by phone number or by name. The agent then
 // drafts the quote as for a chat message; nothing is sent to the customer until the owner
 // approves it.
@@ -53,9 +53,9 @@ function outcome(r: Result): HTMLElement[] {
 let dialog: HTMLDialogElement | null = null;
 
 /// Opens the dialog; `onDone` runs after an enquiry was saved (to refresh the page).
-export async function openNewEnquiry(onDone?: () => void) {
+async function openNewEnquiry(onDone?: () => void) {
   dialog?.remove();
-  const d = el("dialog", "token-dialog enquiry-dialog");
+  const d = el("dialog", "dialog-panel enquiry-dialog");
   dialog = d;
   d.setAttribute("aria-labelledby", "ne-title");
   const form = el("form");

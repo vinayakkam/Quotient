@@ -14,7 +14,7 @@
       body { max-width: none; min-height: 100dvh; display: grid; place-items: center; padding: var(--space-4); }
       .auth { width: min(420px, 100%); }
       .brand { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-5); }
-      .brand .mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 11px; background: var(--strong); color: var(--on-strong); font-family: var(--display); font-weight: 700; font-size: 24px; box-shadow: 3px 3px 0 var(--muted); }
+      .brand .mark { width: 44px; height: 44px; flex: none; border-radius: 11px; box-shadow: 3px 3px 0 var(--muted); }
       .brand h1 { margin: 0; font-size: 28px; }
       .brand p { margin: 0; color: var(--muted); font-size: 14px; }
       .tabs { display: flex; width: 100%; margin-bottom: var(--space-4); }
@@ -35,7 +35,7 @@
   <body>
     <main class="auth">
       <div class="brand">
-        <span class="mark" aria-hidden="true">Q</span>
+        <span class="mark"><svg class="q-mark" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="11"/><circle class="fg" cx="22.5" cy="22.5" r="11"/><path class="cut" d="M27.5 27.5 38 38"/><path class="fg tail" d="M27.5 27.5 38 38"/></svg></span>
         <div>
           <h1>Quotient</h1>
           <p>AI operations copilot for your shop</p>

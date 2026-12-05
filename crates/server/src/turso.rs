@@ -1,4 +1,4 @@
-//! Shop databases on Turso (P2/T33). When `TURSO_API_TOKEN` and `TURSO_ORG` are set, a
+//! Shop databases on Turso. When `TURSO_API_TOKEN` and `TURSO_ORG` are set, a
 //! new shop gets its own Turso database through the Platform API instead of a local file:
 //!
 //! POST https://api.turso.tech/v1/organizations/{org}/databases

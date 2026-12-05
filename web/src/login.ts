@@ -1,8 +1,9 @@
-// Sign in, or create a shop and its owner account (P1/T38). The server sets an HttpOnly
+// Sign in, or create a shop and its owner account. The server sets an HttpOnly
 // session cookie; this page never sees the token.
 
 import "./theme.css";
 import "./theme";
+import { themeButton } from "./theme-button";
 import { toLogo } from "./image";
 import { clearOffline } from "./offline-store";
 
@@ -24,13 +25,19 @@ function select(tab: HTMLButtonElement) {
   say("", false);
 }
 tabs.forEach((t) => t.addEventListener("click", () => select(t)));
-if (location.hash === "#signup") select(tabs[1]);
-if (location.hash === "#customer") select(tabs[2]);
+/// #signup and #customer open those tabs, also when the hash changes on an open page
+/// (a link to /login.html#customer from the sign-in page itself).
+function fromHash() {
+  const i = { "#signup": 1, "#customer": 2 }[location.hash] ?? 0;
+  select(tabs[i]);
+}
+fromHash();
+window.addEventListener("hashchange", fromHash);
 
 /// Only same-site paths, so a crafted ?next= cannot send the owner to another site.
 /// Browsers read "/\\evil.com" like "//evil.com", so the path is resolved and its origin
 /// checked instead of trusting its first characters.
-export function safeNext(n: string, origin = location.origin): string {
+function safeNext(n: string, origin = location.origin): string {
   const fallback = "/dashboard.html";
   if (!n.startsWith("/") || n.includes("\\")) return fallback;
   try {
@@ -135,7 +142,7 @@ document.querySelector<HTMLFormElement>("#form-signup")!.addEventListener("submi
   );
 });
 
-// Customers (P1/T42): phone and password, then the portal of all shops.
+// Customers: phone and password, then the portal of all shops.
 let creating = false;
 const customerSwitch = document.querySelector<HTMLButtonElement>("#customer-switch")!;
 customerSwitch.addEventListener("click", () => {
@@ -170,3 +177,8 @@ document.querySelector<HTMLFormElement>("#form-customer")!.addEventListener("sub
 fetch("/api/auth/me").then((r) => {
   if (r.ok) location.href = next();
 });
+
+// Theme toggle at the end of the brand row.
+const toggle = themeButton();
+toggle.style.marginLeft = "auto";
+document.querySelector(".brand")!.append(toggle);

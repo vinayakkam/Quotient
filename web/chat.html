@@ -24,6 +24,7 @@
       body.customer-view .chat { height: 100dvh; }
       .chat-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
       .chat-head .avatar { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 999px; background: var(--strong); color: var(--on-strong); font-weight: 800; flex: none; }
+      .chat-head .avatar { overflow: hidden; }
       .chat-head h1 { font-size: 17px; margin: 0; }
       .chat-head .meta { margin: 0; }
       .chat-head .grow { flex: 1; min-width: 0; }
@@ -39,7 +40,7 @@
       .msg.in { align-self: flex-end; background: var(--strong); color: var(--on-strong); border-bottom-right-radius: 4px; }
       .msg.out { align-self: flex-start; background: var(--bg); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
       .msg .time { display: block; text-align: right; font-size: 11px; margin-top: 4px; opacity: 0.7; }
-      .files a { display: inline-block; margin: 6px 12px 0 0; }
+      .files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
       /* The QR stays on white in both themes so phones can scan it. */
       .files img { display: block; width: 160px; height: 160px; margin-top: 8px; background: #fff; padding: 6px; border-radius: 6px; }
       .typing { align-self: flex-start; display: flex; gap: 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 16px; border-bottom-left-radius: 4px; background: var(--bg); }
@@ -60,7 +61,8 @@
       .qc-total { display: flex; justify-content: space-between; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--text); font-weight: 800; font-size: 17px; }
       .qc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
       .qc-actions .primary { flex: 1 1 100%; }
-      .qc-actions .meta { margin: 0; font-weight: 600; color: var(--text); }
+      .qc-note { flex: 1 1 100%; margin: 0; }
+      .qc-paid { margin: 12px 0 0; font-weight: 700; }
       .qc-qr { margin-top: 8px; font-size: 13px; }
       .qc-qr summary { cursor: pointer; color: var(--muted); }
       /* The QR stays on white in both themes so phones can scan it. */
@@ -98,13 +100,26 @@
         #state { padding: 4px var(--space-5) 0; }
         form.send { padding: var(--space-3) var(--space-4); }
       }
+      .head-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
+      .adding { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 var(--space-4); padding: 6px 6px 6px 12px; border: var(--edge) solid var(--text); border-radius: var(--radius); background: var(--surface); font-weight: 600; font-size: 14px; }
+      .adding[hidden] { display: none; }
+      .my-orders { width: min(560px, calc(100vw - 24px)); max-height: min(86vh, 900px); overflow: auto; }
+      .mo-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .mo-top h2 { margin: 0; }
+      .mo-shop { margin: var(--space-3) 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); }
+      .mo-shop p { margin: 2px 0 0; }
+      .mo-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-3); }
+      .mo-row { padding: var(--space-3); border: var(--edge) solid var(--text); border-radius: var(--radius); box-shadow: 3px 3px 0 var(--shadow); }
+      .mo-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .mo-items { margin: 6px 0 0; }
+      .mo-total { margin: 6px 0 0; font-weight: 800; font-size: 18px; font-variant-numeric: tabular-nums; }
+      .mo-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: var(--space-3); }
     </style>
   </head>
   <body class="customer-view">
-    <nav aria-label="Pages"><a href="/">Settings</a><a href="/chat.html" aria-current="page">Customer chat</a><a href="/owner.html">Owner</a><a href="/catalog.html">Catalog</a><a href="/database.html">Database</a></nav>
     <div class="chat">
       <header class="chat-head">
-        <span class="avatar" aria-hidden="true" id="avatar">Q</span>
+        <span class="avatar" aria-hidden="true" id="avatar"><svg class="q-mark" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="11"/><circle class="fg" cx="22.5" cy="22.5" r="11"/><path class="cut" d="M27.5 27.5 38 38"/><path class="fg tail" d="M27.5 27.5 38 38"/></svg></span>
         <div class="grow">
           <h1 id="title">Customer chat</h1>
           <p class="meta" id="subtitle">Simulator: pick a customer and write as them.</p>

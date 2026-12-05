@@ -53,12 +53,12 @@ const BY_CATEGORY: Record<string, string> = {
   building: "brick",
 };
 
-export function artFor(name: string, category: string): string {
+function artFor(name: string, category: string): string {
   return BY_NAME.find(([re]) => re.test(name))?.[1] ?? BY_CATEGORY[category.toLowerCase()] ?? "box";
 }
 
 /// The generic line picture for a product.
-export function productIcon(name: string, category: string, size = 28): SVGSVGElement {
+function productIcon(name: string, category: string, size = 28): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("width", String(size));

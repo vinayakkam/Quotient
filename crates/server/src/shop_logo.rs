@@ -38,10 +38,11 @@ impl From<LogoError> for ApiError {
     }
 }
 
+/// The logo, or 204 when none is uploaded (a normal state, not an error).
 async fn read(State(db): State<SqlitePool>) -> Result<Response, ApiError> {
-    let img = logo::get(&db)
-        .await?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no logo uploaded".into()))?;
+    let Some(img) = logo::get(&db).await? else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
     Ok((
         [
             (header::CONTENT_TYPE, img.content_type),
@@ -87,7 +88,7 @@ mod tests {
         };
         let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0x20, 0x00, 0x40, 0x03];
         jpeg.extend([0u8; 9]);
-        assert_eq!(call("GET", vec![]).await, StatusCode::NOT_FOUND);
+        assert_eq!(call("GET", vec![]).await, StatusCode::NO_CONTENT);
         assert_eq!(call("PUT", b"\x89PNG\r\n\x1a\n".to_vec()).await, StatusCode::UNSUPPORTED_MEDIA_TYPE);
         assert_eq!(call("PUT", jpeg).await, StatusCode::OK);
         assert_eq!(call("GET", vec![]).await, StatusCode::OK);

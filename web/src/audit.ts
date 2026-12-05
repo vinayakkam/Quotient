@@ -1,4 +1,4 @@
-// Audit log (P2/T25): every entry newest first as a timeline grouped by day, filtered by
+// Audit log: every entry newest first as a timeline grouped by day, filtered by
 // who acted and by action or action group. `?actor=` and `?action=` open a filtered view.
 // The log is append-only; this page only reads it.
 

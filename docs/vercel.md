@@ -9,9 +9,6 @@ phone / laptop ──https──> Vercel: web/dist + api/main.rs (Rust function)
                           Vercel Cron, once a day ──> GET /api/cron/followups
 ```
 
-The laptop setup in `docs/deploy.md` (server on the laptop, Vercel only forwarding to
-it) still works; this page replaces it when you want nothing to run on the laptop.
-
 ## What is in the repository
 
 - `Cargo.toml` at the root has a `[package]` with one `[[bin]]`, `api/main.rs`. Vercel's
@@ -19,7 +16,6 @@ it) still works; this page replaces it when you want nothing to run on the lapto
   (`quotient_server::app_from_env`), wrapped with `vercel_runtime`'s `VercelLayer`.
 - `vercel.json` at the root: builds `web` with pnpm, serves `web/dist`, sends every
   `/api/...` request to the function (`maxDuration` 60 s), and runs the follow-up cron.
-  (`web/vercel.json` is only for the older setup with the Vercel project rooted at `web`.)
 
 ## 1. Turso
 
@@ -32,6 +28,10 @@ turso db show quotient-accounts --url            # libsql://quotient-accounts-<o
 turso group tokens create quotient               # TURSO_AUTH_TOKEN: opens every database in the group
 turso auth api-tokens mint quotient-vercel       # TURSO_API_TOKEN: lets sign-up create shop databases
 ```
+
+Keep the API next to the data: every query is a network round trip. `vercel.json` runs
+the function in `hnd1` (Tokyo) for a group in `aws-ap-northeast-1`; for a group elsewhere,
+change `regions` to the Vercel region closest to it (for example `bom1` for Mumbai).
 
 ## 2. Import the repository
 
