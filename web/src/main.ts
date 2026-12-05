@@ -236,7 +236,7 @@ async function loadLogo() {
   const res = await authFetch(`/api/shop/logo?t=${Date.now()}`);
   if (logoUrl) URL.revokeObjectURL(logoUrl);
   logoUrl = null;
-  if (!res.ok) {
+  if (!res.ok || res.status === 204) {
     logoBox.replaceChildren("No logo");
     logoRemove.hidden = true;
     return;
