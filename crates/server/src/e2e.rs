@@ -182,7 +182,7 @@ async fn five_demo_scenarios_through_the_api() {
     assert_eq!(a["payload"]["quote"]["total_paise"], 453_120);
     decide(&app, &a["id"], json!({ "decision": "approve" })).await;
     let sent = last_reply(&app, 1).await;
-    assert!(sent["text"].as_str().unwrap().contains("Total Rs 4531.20"), "{sent}");
+    assert!(sent["text"].as_str().unwrap().contains("Total Rs 4,531.20"), "{sent}");
     let quote_id = a["payload"]["quote_id"].as_i64().unwrap();
     assert_eq!(sent["pdf_url"], format!("/api/quotes/{quote_id}/pdf"));
     assert!(sent["upi_url"].as_str().unwrap().contains("am=4531.20"));
@@ -206,7 +206,7 @@ async fn five_demo_scenarios_through_the_api() {
     // 40 x 400 = 16000.00, GST 28% = 4480.00, total 20480.00.
     assert_eq!(replanned["payload"]["quote"]["total_paise"], 2_048_000);
     decide(&app, &replanned["id"], json!({ "decision": "approve" })).await;
-    assert!(last_reply(&app, 4).await["text"].as_str().unwrap().contains("Total Rs 20480.00"));
+    assert!(last_reply(&app, 4).await["text"].as_str().unwrap().contains("Total Rs 20,480.00"));
 
     // 3. Ambiguous -> clarifying question -> customer answers -> quote -> approved.
     let r = chat(&app, 5, "Bhaiya blue pipe chahiye, 10 piece").await;

@@ -551,20 +551,21 @@ fn with_warnings(summary: &str, warnings: &[String]) -> String {
     )
 }
 
+/// "Rs 1,23,456.78", Indian digit grouping.
 fn rupees(paise: &Value) -> String {
-    let p = paise.as_i64().unwrap_or(0);
-    format!("Rs {}.{:02}", p / 100, p % 100)
+    quotient_core::activity::rupees(paise.as_i64().unwrap_or(0))
 }
 
 /// Customer-facing quote text, built from stored numbers only (no model output).
 pub fn quote_message(quote: &Value) -> String {
     let mut text = format!("Quotation #{}\n", quote["id"]);
     for l in quote["lines"].as_array().into_iter().flatten() {
+        // "- 10 kg Binding Wire: Rs 900.00"
         text += &format!(
-            "- {} x {} {}: {}\n",
+            "- {} {} {}: {}\n",
             l["qty"],
-            l["name"].as_str().unwrap_or(""),
             l["unit"].as_str().unwrap_or(""),
+            l["name"].as_str().unwrap_or(""),
             rupees(&l["amount_paise"])
         );
     }
