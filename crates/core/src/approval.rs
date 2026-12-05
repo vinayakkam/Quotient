@@ -406,6 +406,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_quote_is_replaced_only_once() {
+        let pool = db("replace-twice").await;
+        let (a, approval) = replaced(&pool).await;
+        // A second "add items" for the same quote, still pending.
+        let (customer,): (i64,) = crate::db::query_as("SELECT customer_id FROM enquiries WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let e = crate::enquiry::create_enquiry(&pool, customer, "and more").await.unwrap();
+        crate::enquiry::set_replaces(&pool, e, a).await.unwrap();
+        let line = crate::quote::LineInput { product_id: 14, qty: 1, unit_price_paise: None };
+        let c = crate::quote::create_quote(&pool, e, &[line]).await.unwrap().id;
+        let other = request_approval(&pool, ActionType::SendQuote, &json!({"quote_id": c})).await.unwrap();
+        decide(&pool, approval, Decision::Approve { note: None }).await.unwrap();
+        let err = decide(&pool, other.id, Decision::Approve { note: None }).await.unwrap_err();
+        assert!(matches!(err, ApprovalError::Order(OrderError::AlreadyReplaced(q)) if q == a), "{err}");
+        assert_eq!(crate::catalog::check_stock(&pool, 14).await.unwrap(), Some(2), "no second order");
+    }
+
+    #[tokio::test]
     async fn a_paid_quote_is_not_replaced() {
         let pool = db("replace-paid").await;
         let (a, approval) = replaced(&pool).await;
