@@ -286,3 +286,6 @@ tbody tr:hover td { background: var(--surface); }
   flex: none;
 }
 .icon-button:hover { background: var(--surface); }
+
+/* No sideways jump when a page grows past one screen. */
+html { scrollbar-gutter: stable; }
