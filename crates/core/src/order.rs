@@ -147,6 +147,16 @@ pub async fn cancel_for_replacement(conn: &mut SqliteConnection, quote_id: i64) 
         .bind(order_id)
         .execute(&mut *conn)
         .await?;
+    // A reminder already waiting for the owner would chase a cancelled order.
+    crate::db::query(
+        "UPDATE approvals
+         SET status = 'rejected', owner_note = 'order replaced', decided_at = datetime('now')
+         WHERE action_type = 'reminder' AND status = 'pending'
+           AND json_extract(payload_json, '$.order_id') = ?",
+    )
+    .bind(order_id)
+    .execute(&mut *conn)
+    .await?;
     Ok(Some(order_id))
 }
 

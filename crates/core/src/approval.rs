@@ -390,6 +390,14 @@ mod tests {
         let pool = db("replace").await;
         let (a, approval) = replaced(&pool).await;
         assert_eq!(crate::catalog::check_stock(&pool, 14).await.unwrap(), Some(6));
+        let (old_order,): (i64,) = crate::db::query_as("SELECT id FROM orders WHERE quote_id = ?")
+            .bind(a)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let reminder = request_approval(&pool, ActionType::Reminder, &json!({"order_id": old_order}))
+            .await
+            .unwrap();
         // 8 more would not fit next to the old 4; releasing them first makes it fit.
         decide(&pool, approval, Decision::Approve { note: None }).await.unwrap();
         assert_eq!(crate::catalog::check_stock(&pool, 14).await.unwrap(), Some(2));
@@ -401,6 +409,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!((order.as_str(), quote.as_str()), ("cancelled", "superseded"));
+        assert_eq!(get_approval(&pool, reminder.id).await.unwrap().unwrap().status, "rejected");
         let log = crate::audit::list(&pool, 1).await.unwrap();
         assert_eq!(log[0].details["replaced_quote_id"], json!(a));
     }
