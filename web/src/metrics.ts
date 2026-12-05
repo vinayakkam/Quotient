@@ -61,7 +61,7 @@ function renderTiles(m: Metrics) {
   const decided = a.automatic + a.needed_approval;
   tilesEl.replaceChildren(
     tile("Owner time saved", minutes(m.time.saved_minutes), `vs ${m.time.baseline_minutes} min by hand per enquiry`),
-    tile("Enquiries", String(m.time.enquiries), `${m.time.quoted} quoted`),
+    tile("Handled by assistant", String(m.time.enquiries), `${m.time.quoted} quoted`),
     tile("Median time to quote", m.time.quoted ? seconds(m.time.median_ms) : "–", m.time.quoted ? `average ${seconds(m.time.avg_ms)}` : "No quotes yet"),
     tile("Sent without asking you", decided ? `${Math.round((a.automatic / decided) * 100)}%` : "–", `${a.automatic} automatic · ${a.needed_approval} needed approval`),
     tile("Money in", rupees(m.orders.paid_paise), `${m.orders.paid} of ${m.orders.total} orders paid`),
