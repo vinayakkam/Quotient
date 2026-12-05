@@ -24,6 +24,7 @@
       body.customer-view .chat { height: 100dvh; }
       .chat-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
       .chat-head .avatar { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 999px; background: var(--strong); color: var(--on-strong); font-weight: 800; flex: none; }
+      .chat-head .avatar { overflow: hidden; }
       .chat-head h1 { font-size: 17px; margin: 0; }
       .chat-head .meta { margin: 0; }
       .chat-head .grow { flex: 1; min-width: 0; }
@@ -103,7 +104,7 @@
   <body class="customer-view">
     <div class="chat">
       <header class="chat-head">
-        <span class="avatar" aria-hidden="true" id="avatar">Q</span>
+        <span class="avatar" aria-hidden="true" id="avatar"><svg class="q-mark" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="11"/><circle class="fg" cx="22.5" cy="22.5" r="11"/><path class="cut" d="M27.5 27.5 38 38"/><path class="fg tail" d="M27.5 27.5 38 38"/></svg></span>
         <div class="grow">
           <h1 id="title">Customer chat</h1>
           <p class="meta" id="subtitle">Simulator: pick a customer and write as them.</p>

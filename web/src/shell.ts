@@ -5,6 +5,7 @@
 // #global-search is wired by search.ts; #notify-count by notify.ts.
 
 import "./shell.css";
+import { brandMark } from "./brand";
 import { logout, requireLogin } from "./auth";
 import { askPermissionOnce, startNotifications } from "./notify";
 import { installButton } from "./pwa";
@@ -149,7 +150,9 @@ function topBar() {
   const bar = make("header", "topbar");
   const brand = make("a", "brand");
   brand.href = "/dashboard.html";
-  brand.append(make("span", "brand-mark", "Q"), make("span", "brand-name", "Quotient"));
+  const mark = make("span", "brand-mark");
+  mark.append(brandMark());
+  brand.append(mark, make("span", "brand-name", "Quotient"));
 
   const search = make("label", "search");
   const input = make("input");
