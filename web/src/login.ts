@@ -24,8 +24,14 @@ function select(tab: HTMLButtonElement) {
   say("", false);
 }
 tabs.forEach((t) => t.addEventListener("click", () => select(t)));
-if (location.hash === "#signup") select(tabs[1]);
-if (location.hash === "#customer") select(tabs[2]);
+/// #signup and #customer open those tabs, also when the hash changes on an open page
+/// (a link to /login.html#customer from the sign-in page itself).
+function fromHash() {
+  const i = { "#signup": 1, "#customer": 2 }[location.hash] ?? 0;
+  select(tabs[i]);
+}
+fromHash();
+window.addEventListener("hashchange", fromHash);
 
 /// Only same-site paths, so a crafted ?next= cannot send the owner to another site.
 /// Browsers read "/\\evil.com" like "//evil.com", so the path is resolved and its origin
