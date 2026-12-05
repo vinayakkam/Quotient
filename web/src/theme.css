@@ -268,3 +268,21 @@ tbody tr:hover td { background: var(--surface); }
 .q-mark rect { fill: var(--strong); }
 .q-mark .fg { fill: none; stroke: var(--on-strong); stroke-width: 5.5; }
 .q-mark .cut { stroke: var(--strong); stroke-width: 11; }
+
+/* Square icon button (theme toggle, bell, install). */
+.icon-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: var(--edge) solid var(--text);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 3px 3px 0 var(--shadow);
+  flex: none;
+}
+.icon-button:hover { background: var(--surface); }

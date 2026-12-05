@@ -1,7 +1,7 @@
 import "./theme.css";
 import "./theme";
 import "./shell";
-import { icon } from "./shell";
+import { icon } from "./icons";
 import { authFetch } from "./auth";
 import { toLogo } from "./image";
 

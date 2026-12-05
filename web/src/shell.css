@@ -53,22 +53,6 @@ body:not(.shell-ready) { visibility: hidden; animation: shell-fallback 0s 3s for
 .search-hit-sub { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-empty { margin: 0; padding: var(--space-3); color: var(--muted); }
 
-.icon-button {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  min-height: 40px;
-  padding: 0;
-  border: var(--edge) solid var(--text);
-  border-radius: var(--radius);
-  background: var(--bg);
-  color: var(--text);
-  box-shadow: 3px 3px 0 var(--shadow);
-  flex: none;
-}
-.icon-button:hover { background: var(--surface); }
 .bell { margin-left: auto; }
 .bell .count,
 .tab .count {

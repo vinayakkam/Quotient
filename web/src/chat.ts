@@ -10,7 +10,7 @@ import "./theme";
 import "./shell";
 import { authFetch } from "./auth";
 import { installButton, isInstalled, isIos, useManifest } from "./pwa";
-import { icon } from "./shell";
+import { icon } from "./icons";
 import { extraText, quoteCard, quoteIdFrom, type QuoteCard } from "./quote-card";
 import { ApiError } from "./ui";
 
