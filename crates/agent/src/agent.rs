@@ -85,6 +85,9 @@ pub struct Agent {
     system: String,
     tools: HashMap<String, Tool>,
     pub max_steps: usize,
+    /// Stop as soon as this tool succeeds; its `note_for_owner` argument is the reply.
+    /// Saves the model call that would only write a summary.
+    pub finish_on: Option<&'static str>,
 }
 
 impl Agent {
@@ -94,6 +97,7 @@ impl Agent {
             system: system.into(),
             tools: tools.into_iter().map(|t| (t.name.clone(), t)).collect(),
             max_steps: 10,
+            finish_on: None,
         }
     }
 
@@ -168,40 +172,42 @@ impl Agent {
                 });
             }
 
-            for call in calls {
+            // Run this reply's calls together (searches for every item at once), then
+            // answer them in the order the model asked.
+            let started = Instant::now();
+            let results = futures_util::future::join_all(calls.iter().map(|call| async move {
                 let id = call["id"].as_str().unwrap_or_default().to_owned();
-                let name = call
-                    .pointer("/function/name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let raw = call
-                    .pointer("/function/arguments")
-                    .and_then(Value::as_str)
-                    .unwrap_or("{}");
+                let name = call.pointer("/function/name").and_then(Value::as_str).unwrap_or_default().to_owned();
+                let raw = call.pointer("/function/arguments").and_then(Value::as_str).unwrap_or("{}");
                 let (args, result) = match serde_json::from_str::<Value>(raw) {
-                    Err(e) => (
-                        json!(raw),
-                        Err(format!("arguments are not valid JSON: {e}")),
-                    ),
+                    Err(e) => (json!(raw), Err(format!("arguments are not valid JSON: {e}"))),
                     Ok(args) => {
-                        let result = match self.tools.get(name) {
-                            Some(tool) => {
-                                let started = Instant::now();
-                                let result = tool.call(args.clone()).await;
-                                tool_ms += ms(started);
-                                result
-                            }
+                        let result = match self.tools.get(&name) {
+                            Some(tool) => tool.call(args.clone()).await,
                             None => Err(format!("unknown tool `{name}`")),
                         };
                         (args, result)
                     }
                 };
+                (id, name, args, result)
+            }))
+            .await;
+            tool_ms += ms(started);
+            for (id, name, args, result) in results {
                 let content = match &result {
                     Ok(v) => v.to_string(),
                     Err(e) => json!({ "error": e }).to_string(),
                 };
                 messages.push(json!({ "role": "tool", "tool_call_id": id, "content": content }));
-                tool_calls.push((name.to_owned(), args, result));
+                tool_calls.push((name, args, result));
+            }
+            // This round's last call was the finishing tool and it worked: done.
+            if let Some(finish) = self.finish_on
+                && let Some((name, args, Ok(_))) = tool_calls.last()
+                && name == finish
+            {
+                let reply = args["note_for_owner"].as_str().unwrap_or_default().trim().to_owned();
+                return Ok(Run { reply, messages, tool_calls, model_calls, model_ms, tool_ms });
             }
         }
         Err(AgentError::TooManySteps(self.max_steps))

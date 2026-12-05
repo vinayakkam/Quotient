@@ -66,6 +66,12 @@ impl Client {
     pub async fn chat(&self, mut body: Value) -> Result<Value, Error> {
         if let Some(obj) = body.as_object_mut() {
             obj.entry("model").or_insert_with(|| json!(self.model));
+            // gpt-oss thinks at length by default; quoting needs little. Fewer reasoning
+            // tokens make each call faster and keep free-tier keys under their per-minute cap.
+            let model = obj["model"].as_str().unwrap_or_default().to_owned();
+            if model.starts_with("openai/gpt-oss") {
+                obj.entry("reasoning_effort").or_insert_with(|| json!("low"));
+            }
         }
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
 
@@ -80,7 +86,11 @@ impl Client {
                 .await;
 
             let wait = match result {
-                Ok(resp) if resp.status().is_success() => return Ok(resp.json().await?),
+                Ok(resp) if resp.status().is_success() => {
+                    let v: Value = resp.json().await?;
+                    tracing::debug!("model usage: {}", v["usage"]);
+                    return Ok(v);
+                }
                 Ok(resp) => {
                     let status = resp.status().as_u16();
                     let wait = backoff(attempt, retry_after(resp.headers()));
@@ -91,6 +101,7 @@ impl Client {
                     if !is_retryable(status) || attempt >= self.max_retries {
                         return Err(err);
                     }
+                    tracing::warn!("model API returned {status}; retrying in {wait:?}: {err}");
                     wait
                 }
                 Err(e) if (e.is_connect() || e.is_timeout()) && attempt < self.max_retries => {

@@ -37,23 +37,52 @@ fn db_err(e: impl std::fmt::Display) -> String {
 fn search_products(pool: SqlitePool) -> Tool {
     Tool::new(
         "search_products",
-        "Find catalog products matching a description (name, size, material). Returns up to 5 \
-         products with id, name, unit, price_paise, gst_rate_bps and stock_qty. Use the id in \
-         other tools. Empty list means no match: ask the customer instead of guessing.",
+        "Find catalog products for one or more descriptions (name, size, material). Pass every \
+         item of the enquiry at once in `queries`. Returns, per query, up to 5 products with id, \
+         name, unit, price_paise, gst_rate_bps and stock_qty. Use the id in other tools. An empty \
+         list means no match: ask the customer instead of guessing.",
         json!({
             "type": "object",
-            "properties": { "query": { "type": "string", "description": "e.g. \"PVC pipe 1/2 inch\"" } },
-            "required": ["query"],
+            "properties": {
+                "queries": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 30,
+                    "items": { "type": "string" },
+                    "description": "e.g. [\"PVC pipe 1/2 inch\", \"MCB 32A\"]"
+                },
+                "query": { "type": "string", "description": "a single description (older form)" }
+            },
             "additionalProperties": false
         }),
         move |args| {
             let pool = pool.clone();
             async move {
-                let query = args["query"].as_str().ok_or("`query` must be a string")?;
-                let hits = catalog::search_products(&pool, query, SEARCH_LIMIT)
-                    .await
-                    .map_err(db_err)?;
-                Ok(json!(hits))
+                // One query: the plain list, as before. Several: a list per query.
+                if let Some(query) = args["query"].as_str() {
+                    let hits = catalog::search_products(&pool, query, SEARCH_LIMIT).await.map_err(db_err)?;
+                    return Ok(json!(hits));
+                }
+                let queries = args["queries"]
+                    .as_array()
+                    .filter(|q| !q.is_empty() && q.len() <= 30)
+                    .ok_or("`queries` must be a list of 1 to 30 descriptions")?;
+                let mut out = Vec::with_capacity(queries.len());
+                for q in queries {
+                    let query = q.as_str().ok_or("every query must be a string")?;
+                    let hits = catalog::search_products(&pool, query, SEARCH_LIMIT).await.map_err(db_err)?;
+                    // The best match is out of stock: show in-stock alternatives now, which
+                    // saves the model a find_substitute round.
+                    let mut entry = json!({ "query": query, "products": hits });
+                    if let Some(best) = hits.first()
+                        && best.stock_qty <= 0
+                    {
+                        let subs = catalog::find_substitute(&pool, best.id, 1).await.map_err(db_err)?;
+                        entry["in_stock_alternatives_for_first"] = json!(subs);
+                    }
+                    out.push(entry);
+                }
+                Ok(json!(out))
             }
         },
     )
@@ -156,6 +185,10 @@ fn create_quote(pool: SqlitePool) -> Tool {
                         "required": ["product_id", "qty"],
                         "additionalProperties": false
                     }
+                },
+                "note_for_owner": {
+                    "type": "string",
+                    "description": "One or two sentences for the owner: substitutes, reduced quantities or skipped items. Empty if everything matched."
                 }
             },
             "required": ["enquiry_id", "lines"],
